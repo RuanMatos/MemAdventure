@@ -1,0 +1,16 @@
+# Dependencies & build output
+node_modules/
+dist/
+
+# OS & logs
+.DS_Store
+Thumbs.db
+*.log
+
+# Blender backup files
+*.blend1
+*.blend2
+
+# Obsidian ephemeral workspace state
+vault/.obsidian/workspace.json
+vault/.obsidian/workspace-mobile.json
