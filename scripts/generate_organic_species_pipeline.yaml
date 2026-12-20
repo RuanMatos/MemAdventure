@@ -1,0 +1,47 @@
+name: generate_organic_species_pipeline
+version: "1.0.0"
+description: >
+  End-to-end pipeline for generating AI PBR textures (Nano Banana),
+  rigged organic 3D creature body parts in headless Blender, and
+  rendering them in React Three Fiber with hybrid skeletal + GPU-instanced LOD.
+
+inputs:
+  textures_dir: textures_ai
+  output_glb: public/models/creature_parts.glb
+  blender_script: scripts/blender_rig_and_export.py
+  orchestrator: scripts/pipeline_creature_worker.py
+
+steps:
+  - id: generate_ai_textures
+    description: Generate or verify tileable PBR albedo textures in textures_ai/
+    outputs:
+      - textures_ai/skin_scales.png
+      - textures_ai/skin_fur.png
+      - textures_ai/skin_chitin.png
+
+  - id: blender_rig_and_export
+    description: >
+      Build 7 organic BodyPartKeys (Skin + Subsurf/Solidify + Smart UV + PBR + Armature + 24f animation)
+      and export to public/models/creature_parts.glb
+    command: python scripts/pipeline_creature_worker.py
+    check_command: python scripts/pipeline_creature_worker.py --check
+    depends_on:
+      - generate_ai_textures
+    outputs:
+      - public/models/creature_parts.glb
+
+  - id: runtime_integration
+    description: >
+      Consume SpeciesDNA and creature_parts.glb in React Three Fiber using
+      hybrid RiggedCreature (near/selected) + GPU Instances (distant)
+    files:
+      - src/entities/SpeciesDNA.ts
+      - src/components/RiggedCreature.tsx
+      - src/components/ProceduralCrowd.tsx
+
+  - id: verify_build
+    description: Run TypeScript typecheck and Vite production build
+    command: npx tsc --noEmit && npm run build
+    depends_on:
+      - blender_rig_and_export
+      - runtime_integration

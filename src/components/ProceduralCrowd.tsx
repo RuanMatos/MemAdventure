@@ -10,6 +10,7 @@ import {
   SpeciesDNA,
 } from '../entities/SpeciesDNA';
 import type { VFXEvent } from './EcoVFX';
+import { RiggedCreature } from './RiggedCreature';
 
 export interface EntityAgent {
   id: number;
@@ -24,6 +25,7 @@ export interface EntityAgent {
 }
 
 const MODEL_PATH = '/models/creature_parts.glb';
+const RIGGED_LOD_DISTANCE_SQ = 22 * 22;
 
 const ALL_BODY_PARTS: BodyPartKey[] = [
   'head_horn',
@@ -64,6 +66,7 @@ export const ProceduralCrowd: React.FC<{
   areaSize?: number;
   getHeightAt?: (x: number, z: number) => number;
   onSelectAgent?: (agent: EntityAgent | null) => void;
+  selectedAgent?: EntityAgent | null;
   eventsRef?: React.MutableRefObject<VFXEvent[]>;
 }> = ({
   initialCount = 45,
@@ -71,24 +74,38 @@ export const ProceduralCrowd: React.FC<{
   areaSize = 90,
   getHeightAt,
   onSelectAgent,
+  selectedAgent,
   eventsRef,
 }) => {
   const hasTerrain = Boolean(getHeightAt);
   const heightAt = getHeightAt ?? DEFAULT_HEIGHT_FN;
 
   const gltf = useGLTF(MODEL_PATH);
-  const [populationVersion, setPopulationVersion] = useState(0);
+  const [renderTick, setRenderTick] = useState(0);
   const nextIdRef = useRef(1);
+  const lodTimerRef = useRef(0);
+  const nearIdsRef = useRef<Set<number>>(new Set());
 
-  const partGeometries = useMemo(() => {
+  const partAssets = useMemo(() => {
     const nodes = gltf.nodes as Record<string, THREE.Object3D | undefined>;
-    const map = {} as Record<BodyPartKey, THREE.BufferGeometry>;
+    const fallbackMat = new THREE.MeshStandardMaterial({ roughness: 0.55, metalness: 0.2 });
+    const map = {} as Record<
+      BodyPartKey,
+      { geometry: THREE.BufferGeometry; material: THREE.Material }
+    >;
     for (const key of ALL_BODY_PARTS) {
       const node = nodes[key];
       if (node && node instanceof THREE.Mesh && node.geometry) {
-        map[key] = node.geometry;
+        const mat = Array.isArray(node.material) ? node.material[0] : node.material;
+        map[key] = {
+          geometry: node.geometry,
+          material: mat ?? fallbackMat,
+        };
       } else {
-        map[key] = new THREE.BoxGeometry(0.4, 0.4, 0.4);
+        map[key] = {
+          geometry: new THREE.BoxGeometry(0.4, 0.4, 0.4),
+          material: fallbackMat,
+        };
       }
     }
     return map;
@@ -129,12 +146,10 @@ export const ProceduralCrowd: React.FC<{
     agentsRef.current = initial;
   }
 
-  const aliveAgents = useMemo(() => {
-    void populationVersion;
-    return (agentsRef.current ?? []).filter((a) => a.alive);
-  }, [populationVersion]);
-
-  const agentsByPart = useMemo(() => {
+  const { nearAgents, farByPart } = useMemo(() => {
+    void renderTick;
+    const alive = (agentsRef.current ?? []).filter((a) => a.alive);
+    const near: EntityAgent[] = [];
     const buckets: Record<BodyPartKey, EntityAgent[]> = {
       head_horn: [],
       head_visor: [],
@@ -145,22 +160,29 @@ export const ProceduralCrowd: React.FC<{
       wing_bat: [],
     };
 
-    for (const agent of aliveAgents) {
-      buckets[agent.dna.torsoMesh].push(agent);
-      buckets[agent.dna.headMesh].push(agent);
-      if (agent.dna.extraMesh) {
-        buckets[agent.dna.extraMesh].push(agent);
+    const nearIds = nearIdsRef.current;
+    const selectedId = selectedAgent?.id;
+
+    for (const agent of alive) {
+      if (nearIds.has(agent.id) || agent.id === selectedId) {
+        near.push(agent);
+      } else {
+        buckets[agent.dna.torsoMesh].push(agent);
+        buckets[agent.dna.headMesh].push(agent);
+        if (agent.dna.extraMesh) {
+          buckets[agent.dna.extraMesh].push(agent);
+        }
       }
     }
 
-    return buckets;
-  }, [aliveAgents]);
+    return { nearAgents: near, farByPart: buckets };
+  }, [renderTick, selectedAgent?.id]);
 
   const torsoRefs = useRef<Record<number, THREE.Object3D | null>>({});
   const headRefs = useRef<Record<number, THREE.Object3D | null>>({});
   const extraRefs = useRef<Record<number, THREE.Object3D | null>>({});
 
-  useFrame(({ clock }, delta) => {
+  useFrame(({ clock, camera }, delta) => {
     const agents = agentsRef.current;
     if (!agents) return;
 
@@ -331,39 +353,42 @@ export const ProceduralCrowd: React.FC<{
         }
       }
 
-      const bounce = Math.abs(Math.sin(elapsed * 5.5 + agent.phaseOffset)) * 0.14;
-      const baseY = agent.position.y + bounce;
-      const [sx, sy, sz] = agent.dna.scale;
+      // Update GPU-instanced transforms for far agents
+      if (!nearIdsRef.current.has(agent.id) && agent.id !== selectedAgent?.id) {
+        const bounce = Math.abs(Math.sin(elapsed * 5.5 + agent.phaseOffset)) * 0.14;
+        const baseY = agent.position.y + bounce;
+        const [sx, sy, sz] = agent.dna.scale;
 
-      const torsoObj = torsoRefs.current[agent.id];
-      if (torsoObj) {
-        torsoObj.position.set(agent.position.x, baseY, agent.position.z);
-        torsoObj.rotation.set(0, agent.rotationY, 0);
-        torsoObj.scale.set(sx, sy, sz);
-      }
+        const torsoObj = torsoRefs.current[agent.id];
+        if (torsoObj) {
+          torsoObj.position.set(agent.position.x, baseY, agent.position.z);
+          torsoObj.rotation.set(0, agent.rotationY, 0);
+          torsoObj.scale.set(sx, sy, sz);
+        }
 
-      const headObj = headRefs.current[agent.id];
-      if (headObj) {
-        headObj.position.set(agent.position.x, baseY + 0.88 * sy, agent.position.z);
-        headObj.rotation.set(0, agent.rotationY, 0);
-        headObj.scale.set(sx, sy, sz);
-      }
+        const headObj = headRefs.current[agent.id];
+        if (headObj) {
+          headObj.position.set(agent.position.x, baseY + 0.88 * sy, agent.position.z);
+          headObj.rotation.set(0, agent.rotationY, 0);
+          headObj.scale.set(sx, sy, sz);
+        }
 
-      const extraObj = extraRefs.current[agent.id];
-      if (extraObj && agent.dna.extraMesh) {
-        const extraY =
-          agent.dna.extraMesh === 'wing_bat' ? baseY + 0.62 * sy : baseY + 0.35 * sy;
-        const flap =
-          agent.dna.extraMesh === 'wing_bat'
-            ? Math.sin(elapsed * 7.5 + agent.phaseOffset) * 0.25
-            : 0;
-        const wag =
-          agent.dna.extraMesh === 'tail_spike'
-            ? Math.sin(elapsed * 5.0 + agent.phaseOffset) * 0.35
-            : 0;
-        extraObj.position.set(agent.position.x, extraY, agent.position.z);
-        extraObj.rotation.set(flap, agent.rotationY + wag, 0);
-        extraObj.scale.set(sx, sy, sz);
+        const extraObj = extraRefs.current[agent.id];
+        if (extraObj && agent.dna.extraMesh) {
+          const extraY =
+            agent.dna.extraMesh === 'wing_bat' ? baseY + 0.62 * sy : baseY + 0.35 * sy;
+          const flap =
+            agent.dna.extraMesh === 'wing_bat'
+              ? Math.sin(elapsed * 7.5 + agent.phaseOffset) * 0.25
+              : 0;
+          const wag =
+            agent.dna.extraMesh === 'tail_spike'
+              ? Math.sin(elapsed * 5.0 + agent.phaseOffset) * 0.35
+              : 0;
+          extraObj.position.set(agent.position.x, extraY, agent.position.z);
+          extraObj.rotation.set(flap, agent.rotationY + wag, 0);
+          extraObj.scale.set(sx, sy, sz);
+        }
       }
     }
 
@@ -373,7 +398,39 @@ export const ProceduralCrowd: React.FC<{
 
     if (populationChanged) {
       agentsRef.current = agents.filter((a) => a.alive);
-      setPopulationVersion((v) => v + 1);
+    }
+
+    // Re-bucket near (< 22m) vs far (> 22m) every 0.5s or on population change
+    lodTimerRef.current += dt;
+    let lodChanged = false;
+    if (populationChanged || lodTimerRef.current >= 0.5) {
+      lodTimerRef.current = 0;
+      const nextNear = new Set<number>();
+      for (const a of agentsRef.current ?? []) {
+        if (!a.alive) continue;
+        const dSq = a.position.distanceToSquared(camera.position);
+        if (dSq <= RIGGED_LOD_DISTANCE_SQ || a.id === selectedAgent?.id) {
+          nextNear.add(a.id);
+        }
+      }
+
+      if (nextNear.size !== nearIdsRef.current.size) {
+        lodChanged = true;
+      } else {
+        for (const id of nextNear) {
+          if (!nearIdsRef.current.has(id)) {
+            lodChanged = true;
+            break;
+          }
+        }
+      }
+      if (lodChanged) {
+        nearIdsRef.current = nextNear;
+      }
+    }
+
+    if (populationChanged || lodChanged) {
+      setRenderTick((v) => v + 1);
     }
   });
 
@@ -384,8 +441,18 @@ export const ProceduralCrowd: React.FC<{
 
   return (
     <group name="procedural-crowd">
+      {/* Near creatures (< 22m) & selectedAgent: full skeletal RiggedCreature */}
+      {nearAgents.map((agent) => (
+        <RiggedCreature
+          key={agent.id}
+          agent={agent}
+          onClick={() => onSelectAgent?.(agent)}
+        />
+      ))}
+
+      {/* Distant creatures (> 22m): GPU-instanced static parts */}
       {ALL_BODY_PARTS.map((partKey) => {
-        const partAgents = agentsByPart[partKey];
+        const partAgents = farByPart[partKey];
         if (partAgents.length === 0) return null;
 
         const isTorso = partKey.startsWith('torso_');
@@ -393,13 +460,13 @@ export const ProceduralCrowd: React.FC<{
 
         return (
           <Instances
-            key={`${partKey}-${populationVersion}`}
+            key={`${partKey}-${renderTick}`}
             limit={maxPopulation}
-            geometry={partGeometries[partKey]}
+            geometry={partAssets[partKey].geometry}
+            material={partAssets[partKey].material}
             castShadow
             receiveShadow
           >
-            <meshStandardMaterial roughness={0.55} metalness={0.2} />
             {partAgents.map((agent) => (
               <Instance
                 key={`${partKey}-${agent.id}`}
