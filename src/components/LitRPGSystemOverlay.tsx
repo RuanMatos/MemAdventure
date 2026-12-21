@@ -433,8 +433,12 @@ export const LitRPGSystemOverlay: React.FC<{
             <span>Speed</span>
             <span>{selectedAgent.dna.speed} m/s</span>
           </div>
-          <div className="litrpg-kv">
-            <span>Head / Torso</span>
+            {selectedAgent.dna.form ? <>
+              <div className="litrpg-kv"><span>Forma</span><span>{selectedAgent.dna.form}</span></div>
+              <div className="litrpg-kv"><span>Habitat</span><span>{selectedAgent.dna.habitat ?? '—'}</span></div>
+            </> : <>
+            <div className="litrpg-kv">
+              <span>Head / Torso</span>
             <span>
               {selectedAgent.dna.headMesh} / {selectedAgent.dna.torsoMesh}
             </span>
@@ -443,6 +447,7 @@ export const LitRPGSystemOverlay: React.FC<{
             <span>Appendage</span>
             <span>{selectedAgent.dna.extraMesh ?? 'none'}</span>
           </div>
+            </>}
           <div className="litrpg-bar-row" style={{ marginTop: 8 }}>
             <span className="litrpg-bar-label">EN</span>
             <div className="litrpg-bar-track">

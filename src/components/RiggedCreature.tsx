@@ -13,7 +13,6 @@ function isPartObjectName(name: string): boolean {
   return PART_PREFIXES.some((p) => name.startsWith(p));
 }
 
-useGLTF.preload(MODEL_PATH);
 
 export const RiggedCreature: React.FC<{
   agent: EntityAgent;

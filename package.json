@@ -8,7 +8,8 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "blender:gen": "node scripts/run-blender.mjs generate",
-    "blender:export": "node scripts/run-blender.mjs export"
+    "blender:export": "node scripts/run-blender.mjs export",
+    "blender:player": "node scripts/run-blender.mjs player"
   },
   "dependencies": {
     "@react-three/drei": "^10.7.9",

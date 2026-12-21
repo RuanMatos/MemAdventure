@@ -1,15 +1,19 @@
 """
-Rigged organic procedural generator & GLB exporter for Wuxia/Fantasy creature parts.
+Rigged organic procedural generator & GLB exporter for Wuxia/Mythic creature parts.
 
-Builds all 7 BodyPartKeys using Skin + Subsurf (or Solidify + Subsurf for wings),
-Smart UV Project, Nano Banana PBR textures (skin_scales.png, skin_fur.png, skin_chitin.png),
-Armature + ARMATURE_AUTO skinning, and a 24-frame procedural pose animation, then
-exports to public/models/creature_parts.glb with export_skins=True and export_animations=True.
+Builds all 7 BodyPartKeys with mythic Wuxia silhouettes:
+  - head_horn: Qilin/Dragon branched antlers & snout
+  - head_visor: Jade Daoist construct helm & crest
+  - head_beast: Spirit Fox / Taotie beast snout & ears
+  - torso_heavy: Jade-armored broad guardian torso
+  - torso_slim: Daoist agile cultivator/spirit torso
+  - tail_spike: Multi-spined Qinglong/Qilin dragon tail
+  - wing_bat: Celestial Phoenix / Spirit wings
 
-Run via:
-    python scripts/pipeline_creature_worker.py
-or:
-    blender --background --python scripts/blender_rig_and_export.py
+Uses Wuxia/Mythic textures (mythic_beast_scales.png, mythic_spirit_fur.png,
+wuxia_jade_armor.png, wuxia_silk_robe.png) with fallback to skin_*.png,
+Armature + ARMATURE_AUTO skinning, and 24-frame pose animation, exporting to
+public/models/creature_parts.glb with export_skins=True and export_animations=True.
 """
 
 import math
@@ -40,10 +44,22 @@ def clear_scene():
                 collection.remove(block)
 
 
+def resolve_texture(preferred: str, fallback: str) -> str | None:
+    p1 = os.path.join(TEXTURES_DIR, preferred)
+    if os.path.exists(p1):
+        return p1
+    p2 = os.path.join(TEXTURES_DIR, fallback)
+    if os.path.exists(p2):
+        return p2
+    return None
+
+
 def create_pbr_material(
     name: str,
-    image_filename: str,
-    roughness: float = 0.52,
+    preferred_tex: str,
+    fallback_tex: str,
+    roughness: float = 0.50,
+    metallic: float = 0.12,
     bump_strength: float = 0.30,
 ) -> bpy.types.Material:
     mat = bpy.data.materials.new(name=name)
@@ -58,7 +74,7 @@ def create_pbr_material(
     bsdf = nodes.new(type="ShaderNodeBsdfPrincipled")
     bsdf.location = (120, 0)
     bsdf.inputs["Roughness"].default_value = roughness
-    bsdf.inputs["Metallic"].default_value = 0.08
+    bsdf.inputs["Metallic"].default_value = metallic
     links.new(bsdf.outputs["BSDF"], output.inputs["Surface"])
 
     tex_coord = nodes.new(type="ShaderNodeTexCoord")
@@ -69,14 +85,14 @@ def create_pbr_material(
     mapping.inputs["Scale"].default_value = (1.4, 1.4, 1.4)
     links.new(tex_coord.outputs["UV"], mapping.inputs["Vector"])
 
-    img_path = os.path.join(TEXTURES_DIR, image_filename)
+    img_path = resolve_texture(preferred_tex, fallback_tex)
     tex_node = nodes.new(type="ShaderNodeTexImage")
     tex_node.location = (-180, 100)
     tex_node.projection = "FLAT"
-    if os.path.exists(img_path):
+    if img_path:
         tex_node.image = bpy.data.images.load(img_path, check_existing=True)
     else:
-        print(f"[warn] Texture not found: {img_path}")
+        print(f"[warn] Texture not found: {preferred_tex} / {fallback_tex}")
 
     links.new(mapping.outputs["Vector"], tex_node.inputs["Vector"])
     links.new(tex_node.outputs["Color"], bsdf.inputs["Base Color"])
@@ -108,7 +124,6 @@ def rig_and_animate_object(
     swing_axis: str = "X",
     swing_amp: float = 0.10,
 ) -> bpy.types.Object:
-    """Creates an Armature for mesh_obj, binds with ARMATURE_AUTO, and keys a 24-frame cycle."""
     arm_data = bpy.data.armatures.new(f"arm_{mesh_obj.name}")
     arm_obj = bpy.data.objects.new(f"arm_{mesh_obj.name}", arm_data)
     bpy.context.collection.objects.link(arm_obj)
@@ -133,14 +148,12 @@ def rig_and_animate_object(
 
     bpy.ops.object.mode_set(mode="OBJECT")
 
-    # Parent mesh to armature with automatic weights
     bpy.ops.object.select_all(action="DESELECT")
     mesh_obj.select_set(True)
     arm_obj.select_set(True)
     bpy.context.view_layer.objects.active = arm_obj
     bpy.ops.object.parent_set(type="ARMATURE_AUTO")
 
-    # Keyframe 24-frame procedural idle/locomotion swing
     bpy.ops.object.mode_set(mode="POSE")
     axis_idx = {"X": 0, "Y": 1, "Z": 2}.get(swing_axis.upper(), 0)
     frames = [1, 7, 13, 19, 25]
@@ -172,7 +185,6 @@ def build_rigged_organic_part(
     subsurf_levels: int = 2,
     root_index: int = 0,
 ) -> tuple[bpy.types.Object, bpy.types.Object]:
-    """Builds an organic mesh (Skin + Subsurf + Smart UV + PBR) and rigs it."""
     bm = bmesh.new()
     verts = [bm.verts.new((x, y, z)) for (x, y, z, _r) in nodes_xyz_r]
     for a, b in edges:
@@ -218,22 +230,24 @@ def build_rigged_organic_part(
     return obj, arm_obj
 
 
-def build_rigged_wing_bat(
+def build_rigged_celestial_wings(
     material: bpy.types.Material,
     swing_axis: str = "Z",
     swing_amp: float = 0.28,
 ) -> tuple[bpy.types.Object, bpy.types.Object]:
-    """Builds dual swept-back bat/spirit wings with Solidify + Subsurf + Smart UV + Armature."""
+    """Celestial Phoenix / Spirit wings with layered feathered/swept silhouette."""
     bm = bmesh.new()
     for side in (-1, 1):
         v_root = bm.verts.new((side * 0.06, 0.05, 0.12))
-        v_elbow = bm.verts.new((side * 0.34, 0.16, 0.26))
-        v_tip = bm.verts.new((side * 0.76, 0.28, 0.38))
-        v_mid_edge = bm.verts.new((side * 0.48, 0.18, 0.04))
-        v_inner_edge = bm.verts.new((side * 0.20, 0.08, -0.06))
+        v_elbow = bm.verts.new((side * 0.36, 0.18, 0.28))
+        v_tip = bm.verts.new((side * 0.84, 0.34, 0.44))
+        v_mid_pinion = bm.verts.new((side * 0.62, 0.24, 0.12))
+        v_inner_pinion = bm.verts.new((side * 0.30, 0.12, -0.05))
+        v_lower_plume = bm.verts.new((side * 0.16, 0.08, -0.10))
 
-        bm.faces.new((v_root, v_elbow, v_mid_edge, v_inner_edge))
-        bm.faces.new((v_elbow, v_tip, v_mid_edge))
+        bm.faces.new((v_root, v_elbow, v_mid_pinion, v_inner_pinion))
+        bm.faces.new((v_elbow, v_tip, v_mid_pinion))
+        bm.faces.new((v_root, v_inner_pinion, v_lower_plume))
 
     bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
     mesh = bpy.data.meshes.new("wing_bat")
@@ -250,7 +264,7 @@ def build_rigged_wing_bat(
     obj.select_set(True)
 
     solid = obj.modifiers.new(name="Solidify", type="SOLIDIFY")
-    solid.thickness = 0.032
+    solid.thickness = 0.030
     solid.offset = 0.0
 
     sub = obj.modifiers.new(name="Subsurf", type="SUBSURF")
@@ -268,8 +282,8 @@ def build_rigged_wing_bat(
     bpy.ops.object.transform_apply(location=False, rotation=True, scale=True)
 
     bone_chain = [
-        ((0.0, 0.06, 0.10), (0.0, 0.16, 0.22)),
-        ((0.0, 0.16, 0.22), (0.0, 0.28, 0.34)),
+        ((0.0, 0.06, 0.10), (0.0, 0.18, 0.24)),
+        ((0.0, 0.18, 0.24), (0.0, 0.32, 0.38)),
     ]
     arm_obj = rig_and_animate_object(obj, bone_chain, swing_axis=swing_axis, swing_amp=swing_amp)
     return obj, arm_obj
@@ -281,76 +295,105 @@ def main():
     bpy.context.scene.frame_start = 1
     bpy.context.scene.frame_end = 24
 
-    mat_scales = create_pbr_material("Mat_SpiritScales", "skin_scales.png", roughness=0.50, bump_strength=0.30)
-    mat_fur = create_pbr_material("Mat_SpiritFur", "skin_fur.png", roughness=0.72, bump_strength=0.26)
-    mat_chitin = create_pbr_material("Mat_SpiritChitin", "skin_chitin.png", roughness=0.38, bump_strength=0.35)
+    mat_scales = create_pbr_material(
+        "Mat_MythicBeastScales",
+        "mythic_beast_scales.png",
+        "skin_scales.png",
+        roughness=0.46,
+        metallic=0.14,
+        bump_strength=0.32,
+    )
+    mat_fur = create_pbr_material(
+        "Mat_MythicSpiritFur",
+        "mythic_spirit_fur.png",
+        "skin_fur.png",
+        roughness=0.70,
+        metallic=0.04,
+        bump_strength=0.28,
+    )
+    mat_jade_armor = create_pbr_material(
+        "Mat_WuxiaJadeArmor",
+        "wuxia_jade_armor.png",
+        "skin_chitin.png",
+        roughness=0.36,
+        metallic=0.28,
+        bump_strength=0.34,
+    )
+    mat_silk_robe = create_pbr_material(
+        "Mat_WuxiaSilkRobe",
+        "wuxia_silk_robe.png",
+        "skin_scales.png",
+        roughness=0.56,
+        metallic=0.06,
+        bump_strength=0.22,
+    )
 
     parts: list[tuple[bpy.types.Object, bpy.types.Object]] = []
 
-    # 1. torso_heavy (skin_scales.png, swing_axis='X', swing_amp=0.06)
+    # 1. torso_heavy: Jade-armored broad guardian torso (Xuanwu / Taotie / Qinglong)
     parts.append(
         build_rigged_organic_part(
             "torso_heavy",
             nodes_xyz_r=[
                 (0.0, 0.0, 0.10, 0.22),
-                (0.0, 0.0, 0.42, 0.27),
-                (0.0, -0.02, 0.72, 0.30),
-                (0.0, 0.02, 0.88, 0.16),
-                (-0.34, 0.0, 0.72, 0.18),
-                (0.34, 0.0, 0.72, 0.18),
+                (0.0, 0.0, 0.42, 0.28),
+                (0.0, -0.02, 0.72, 0.31),
+                (0.0, 0.02, 0.90, 0.17),
+                (-0.36, 0.0, 0.74, 0.19),
+                (0.36, 0.0, 0.74, 0.19),
             ],
             edges=[(0, 1), (1, 2), (2, 3), (2, 4), (2, 5)],
             bone_chain=[
                 ((0.0, 0.0, 0.08), (0.0, 0.0, 0.45)),
-                ((0.0, 0.0, 0.45), (0.0, 0.0, 0.88)),
+                ((0.0, 0.0, 0.45), (0.0, 0.0, 0.90)),
             ],
-            material=mat_scales,
+            material=mat_jade_armor,
             swing_axis="X",
             swing_amp=0.06,
         )
     )
 
-    # 2. torso_slim (skin_fur.png, swing_axis='X', swing_amp=0.08)
+    # 2. torso_slim: Daoist agile cultivator/spirit torso (Qilin / Jiuwei / JianXiu)
     parts.append(
         build_rigged_organic_part(
             "torso_slim",
             nodes_xyz_r=[
-                (0.0, 0.0, 0.08, 0.18),
+                (0.0, 0.0, 0.08, 0.20),
                 (0.0, 0.0, 0.38, 0.14),
-                (0.0, -0.01, 0.68, 0.20),
-                (0.0, 0.01, 0.86, 0.11),
-                (-0.24, 0.0, 0.70, 0.10),
-                (0.24, 0.0, 0.70, 0.10),
+                (0.0, -0.01, 0.68, 0.21),
+                (0.0, 0.01, 0.87, 0.12),
+                (-0.26, 0.0, 0.71, 0.11),
+                (0.26, 0.0, 0.71, 0.11),
             ],
             edges=[(0, 1), (1, 2), (2, 3), (2, 4), (2, 5)],
             bone_chain=[
                 ((0.0, 0.0, 0.08), (0.0, 0.0, 0.42)),
-                ((0.0, 0.0, 0.42), (0.0, 0.0, 0.86)),
+                ((0.0, 0.0, 0.42), (0.0, 0.0, 0.87)),
             ],
-            material=mat_fur,
+            material=mat_silk_robe,
             swing_axis="X",
             swing_amp=0.08,
         )
     )
 
-    # 3. head_beast (skin_fur.png, swing_axis='X', swing_amp=0.12)
+    # 3. head_beast: Spirit Fox / Taotie snout & flared ears
     parts.append(
         build_rigged_organic_part(
             "head_beast",
             nodes_xyz_r=[
                 (0.0, 0.05, 0.15, 0.16),
-                (0.0, -0.12, 0.15, 0.11),
-                (0.0, -0.28, 0.14, 0.065),
-                (0.0, -0.14, 0.05, 0.06),
-                (-0.11, 0.07, 0.28, 0.06),
-                (-0.15, 0.14, 0.42, 0.015),
-                (0.11, 0.07, 0.28, 0.06),
-                (0.15, 0.14, 0.42, 0.015),
+                (0.0, -0.13, 0.15, 0.11),
+                (0.0, -0.30, 0.14, 0.062),
+                (0.0, -0.15, 0.05, 0.06),
+                (-0.12, 0.08, 0.28, 0.062),
+                (-0.17, 0.16, 0.45, 0.014),
+                (0.12, 0.08, 0.28, 0.062),
+                (0.17, 0.16, 0.45, 0.014),
             ],
             edges=[(0, 1), (1, 2), (0, 3), (0, 4), (4, 5), (0, 6), (6, 7)],
             bone_chain=[
                 ((0.0, 0.04, 0.04), (0.0, 0.0, 0.24)),
-                ((0.0, 0.0, 0.24), (0.0, -0.22, 0.15)),
+                ((0.0, 0.0, 0.24), (0.0, -0.24, 0.15)),
             ],
             material=mat_fur,
             swing_axis="X",
@@ -358,25 +401,31 @@ def main():
         )
     )
 
-    # 4. head_horn (skin_scales.png, swing_axis='X', swing_amp=0.10)
+    # 4. head_horn: Qilin / Qinglong branched antlers & dragon snout
     parts.append(
         build_rigged_organic_part(
             "head_horn",
             nodes_xyz_r=[
                 (0.0, 0.02, 0.14, 0.16),
-                (0.0, -0.14, 0.12, 0.11),
+                (0.0, -0.16, 0.12, 0.11),
                 (0.0, 0.04, 0.28, 0.14),
-                (-0.12, -0.02, 0.29, 0.065),
-                (-0.19, 0.09, 0.42, 0.042),
-                (-0.22, 0.22, 0.55, 0.015),
-                (0.12, -0.02, 0.29, 0.065),
-                (0.19, 0.09, 0.42, 0.042),
-                (0.22, 0.22, 0.55, 0.015),
+                (-0.12, -0.02, 0.30, 0.062),
+                (-0.20, 0.10, 0.44, 0.040),
+                (-0.24, 0.24, 0.60, 0.014),
+                (-0.28, 0.08, 0.52, 0.014),  # antler tine L
+                (0.12, -0.02, 0.30, 0.062),
+                (0.20, 0.10, 0.44, 0.040),
+                (0.24, 0.24, 0.60, 0.014),
+                (0.28, 0.08, 0.52, 0.014),   # antler tine R
             ],
-            edges=[(0, 1), (0, 2), (2, 3), (3, 4), (4, 5), (2, 6), (6, 7), (7, 8)],
+            edges=[
+                (0, 1), (0, 2),
+                (2, 3), (3, 4), (4, 5), (4, 6),
+                (2, 7), (7, 8), (8, 9), (8, 10),
+            ],
             bone_chain=[
                 ((0.0, 0.02, 0.04), (0.0, 0.02, 0.28)),
-                ((0.0, 0.02, 0.28), (0.0, 0.14, 0.48)),
+                ((0.0, 0.02, 0.28), (0.0, 0.16, 0.52)),
             ],
             material=mat_scales,
             swing_axis="X",
@@ -384,7 +433,7 @@ def main():
         )
     )
 
-    # 5. head_visor (skin_chitin.png, swing_axis='X', swing_amp=0.08)
+    # 5. head_visor: Jade Daoist construct helm & swept Guan crest
     parts.append(
         build_rigged_organic_part(
             "head_visor",
@@ -392,45 +441,47 @@ def main():
                 (0.0, 0.02, 0.12, 0.15),
                 (0.0, -0.13, 0.17, 0.13),
                 (0.0, 0.04, 0.28, 0.16),
-                (0.0, 0.16, 0.42, 0.05),
+                (0.0, 0.17, 0.46, 0.045),
                 (-0.15, 0.02, 0.19, 0.06),
                 (0.15, 0.02, 0.19, 0.06),
             ],
             edges=[(0, 1), (0, 2), (1, 2), (2, 3), (0, 4), (0, 5)],
             bone_chain=[
                 ((0.0, 0.02, 0.04), (0.0, 0.02, 0.26)),
-                ((0.0, 0.02, 0.26), (0.0, 0.12, 0.40)),
+                ((0.0, 0.02, 0.26), (0.0, 0.14, 0.42)),
             ],
-            material=mat_chitin,
+            material=mat_jade_armor,
             swing_axis="X",
             swing_amp=0.08,
         )
     )
 
-    # 6. tail_spike (skin_chitin.png, swing_axis='Z', swing_amp=0.35)
+    # 6. tail_spike: Multi-spined Qinglong / Qilin dragon tail
     parts.append(
         build_rigged_organic_part(
             "tail_spike",
             nodes_xyz_r=[
-                (0.0, 0.0, 0.0, 0.11),
-                (0.0, 0.22, 0.02, 0.085),
-                (0.0, 0.44, 0.09, 0.06),
-                (0.0, 0.62, 0.21, 0.045),
-                (0.0, 0.76, 0.34, 0.012),
+                (0.0, 0.0, 0.0, 0.12),
+                (0.0, 0.22, 0.03, 0.092),
+                (0.0, 0.44, 0.10, 0.068),
+                (0.0, 0.64, 0.22, 0.050),
+                (0.0, 0.80, 0.38, 0.014),
+                (0.0, 0.24, 0.16, 0.018),  # dorsal spine 1
+                (0.0, 0.48, 0.24, 0.016),  # dorsal spine 2
             ],
-            edges=[(0, 1), (1, 2), (2, 3), (3, 4)],
+            edges=[(0, 1), (1, 2), (2, 3), (3, 4), (1, 5), (2, 6)],
             bone_chain=[
-                ((0.0, 0.0, 0.0), (0.0, 0.35, 0.06)),
-                ((0.0, 0.35, 0.06), (0.0, 0.76, 0.34)),
+                ((0.0, 0.0, 0.0), (0.0, 0.38, 0.08)),
+                ((0.0, 0.38, 0.08), (0.0, 0.80, 0.38)),
             ],
-            material=mat_chitin,
+            material=mat_scales,
             swing_axis="Z",
             swing_amp=0.35,
         )
     )
 
-    # 7. wing_bat (skin_chitin.png, swing_axis='Z', swing_amp=0.28)
-    parts.append(build_rigged_wing_bat(mat_chitin, swing_axis="Z", swing_amp=0.28))
+    # 7. wing_bat: Celestial Phoenix / Spirit wings
+    parts.append(build_rigged_celestial_wings(mat_jade_armor, swing_axis="Z", swing_amp=0.28))
 
     bpy.ops.object.select_all(action="DESELECT")
     for mesh_obj, arm_obj in parts:
@@ -448,7 +499,7 @@ def main():
         export_skins=True,
         export_animations=True,
     )
-    print(f"[blender_rig_and_export] Exported {len(parts)} rigged animated parts to {OUTPUT_PATH}")
+    print(f"[blender_rig_and_export] Exported {len(parts)} mythic rigged parts to {OUTPUT_PATH}")
 
 
 if __name__ == "__main__":

@@ -1,8 +1,14 @@
+import { WorldObstacles } from './WorldObstacles';
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { fbm2D, ridge2D, seededRandom } from './Noise';
+import { addGroundCover } from './GroundCover';
 
 export interface IslandWorld {
   group: THREE.Group;
+  obstacles: WorldObstacles;
+  treeMeshes: THREE.InstancedMesh[];
+  setHarvestedTrees: (ids: readonly number[]) => void;
   getHeightAt: (x: number, z: number) => number;
   update: (dt: number, elapsed: number) => void;
 }
@@ -28,11 +34,51 @@ function lerp(a: number, b: number, t: number): number {
  * - Instanced bamboo groves, Wuxia pine trees, boulders, and glowing Spirit Qi Crystals
  * - Central ancient Wuxia Stone Altar & Torii-style Spirit Gate with levitating Qi runes
  */
-export function createIslandWorld(seed = 8848): IslandWorld {
+export function createIslandWorld(seed = 8848, options: { showLegacyAltar?: boolean } = {}): IslandWorld {
   const group = new THREE.Group();
   group.name = 'WuxiaSpiritIsland';
 
   const rand = seededRandom(seed);
+  // Leaf sprays on crossed cards, generated locally with a fixed seed.
+  const leafSize = 128;
+  const leafPixels = new Uint8Array(leafSize * leafSize * 4);
+  const leafRandom = seededRandom(seed + 917);
+  for (let leaf = 0; leaf < 520; leaf++) {
+    const cx = 12 + leafRandom() * 104;
+    const cy = 12 + leafRandom() * 104;
+    const dx = (cx - 64) / 54, dy = (cy - 64) / 54;
+    if (dx * dx + dy * dy > 0.75 + leafRandom() * 0.3) continue;
+    const angle = leafRandom() * Math.PI;
+    const ca = Math.cos(angle), sa = Math.sin(angle);
+    const tone = Math.floor(155 + leafRandom() * 100);
+    for (let y = Math.max(0, Math.floor(cy - 6)); y < Math.min(leafSize, cy + 6); y++) {
+      for (let x = Math.max(0, Math.floor(cx - 6)); x < Math.min(leafSize, cx + 6); x++) {
+        const u = (x - cx) * ca + (y - cy) * sa;
+        const v = -(x - cx) * sa + (y - cy) * ca;
+        if (u * u / 30 + v * v / 5 > 1) continue;
+        const i = (y * leafSize + x) * 4;
+        leafPixels[i] = tone; leafPixels[i + 1] = tone; leafPixels[i + 2] = tone;
+        leafPixels[i + 3] = 255;
+      }
+    }
+  }
+  const leafTexture = new THREE.DataTexture(leafPixels, leafSize, leafSize);
+  leafTexture.magFilter = THREE.LinearFilter;
+  leafTexture.minFilter = THREE.LinearMipMapLinearFilter;
+  leafTexture.generateMipmaps = true;
+  leafTexture.needsUpdate = true;
+  const foliageCards = (width: number, height: number, elevation: number) => {
+    const cards = [0, Math.PI / 3, Math.PI * 2 / 3].map((angle, index) => {
+      const card = new THREE.PlaneGeometry(width, height);
+      card.rotateX((index - 1) * 0.18);
+      card.rotateY(angle);
+      card.translate(0, elevation + index * 0.12, 0);
+      return card;
+    });
+    const merged = mergeGeometries(cards)!;
+    cards.forEach((card) => card.dispose());
+    return merged;
+  };
   const gridSize = SEGMENTS + 1;
   const heights = new Float32Array(gridSize * gridSize);
 
@@ -135,8 +181,8 @@ export function createIslandWorld(seed = 8848): IslandWorld {
 
   const cWetSand = new THREE.Color(0x7e7559);
   const cSand = new THREE.Color(0xe2d2a7);
-  const cJadeGrass = new THREE.Color(0x2e7d5b);
-  const cLushGrass = new THREE.Color(0x45a36f);
+  const cJadeGrass = new THREE.Color(0x536747);
+  const cLushGrass = new THREE.Color(0x78865b);
   const cSlateRock = new THREE.Color(0x4c5663);
   const cDarkSlate = new THREE.Color(0x363e48);
   const cSpiritSnow = new THREE.Color(0xdcf7f3);
@@ -186,8 +232,26 @@ export function createIslandWorld(seed = 8848): IslandWorld {
 
   terrainGeo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
 
+  // Tileable, seeded fine grain modulates the large-scale biome colors.
+  const textureSize = 128;
+  const texels = new Uint8Array(textureSize * textureSize * 4);
+  const textureRandom = seededRandom(seed + 402);
+  for (let i = 0; i < textureSize * textureSize; i++) {
+    const shade = Math.round(218 + textureRandom() * 37);
+    texels.set([shade, shade, shade, 255], i * 4);
+  }
+  const terrainGrain = new THREE.DataTexture(texels, textureSize, textureSize);
+  terrainGrain.wrapS = terrainGrain.wrapT = THREE.RepeatWrapping;
+  terrainGrain.repeat.set(80, 80);
+  terrainGrain.magFilter = THREE.LinearFilter;
+  terrainGrain.minFilter = THREE.LinearMipMapLinearFilter;
+  terrainGrain.generateMipmaps = true;
+  terrainGrain.needsUpdate = true;
   const terrainMat = new THREE.MeshStandardMaterial({
     vertexColors: true,
+    map: terrainGrain,
+    bumpMap: terrainGrain,
+    bumpScale: 0.035,
     roughness: 0.86,
     metalness: 0.04,
   });
@@ -195,16 +259,12 @@ export function createIslandWorld(seed = 8848): IslandWorld {
   terrainMesh.receiveShadow = true;
   terrainMesh.castShadow = true;
   group.add(terrainMesh);
+  addGroundCover(group, getHeightAt, seed);
 
   // Animated translucent Spirit-Water plane
   const waterGeo = new THREE.PlaneGeometry(460, 460, 72, 72);
   waterGeo.rotateX(-Math.PI / 2);
-  const waterPos = waterGeo.attributes.position as THREE.BufferAttribute;
-  const waterBaseXZ = new Float32Array(waterPos.count * 2);
-  for (let i = 0; i < waterPos.count; i++) {
-    waterBaseXZ[i * 2] = waterPos.getX(i);
-    waterBaseXZ[i * 2 + 1] = waterPos.getZ(i);
-  }
+  const waterTime = { value: 0 };
 
   const waterMat = new THREE.MeshStandardMaterial({
     color: 0x169aa8,
@@ -215,6 +275,18 @@ export function createIslandWorld(seed = 8848): IslandWorld {
     transparent: true,
     opacity: 0.78,
   });
+  waterMat.onBeforeCompile = shader => {
+    shader.uniforms.uWaterTime = waterTime;
+    shader.vertexShader = 'uniform float uWaterTime;\n' + shader.vertexShader
+      .replace('#include <beginnormal_vertex>', `#include <beginnormal_vertex>
+        objectNormal = normalize(vec3(
+          -0.0072 * cos(position.x * 0.08 + uWaterTime * 1.3),
+           1.0,
+           0.0072 * sin(position.z * 0.09 - uWaterTime * 1.05))); `)
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+        transformed.y += sin(position.x * 0.08 + uWaterTime * 1.3) * 0.09
+          + cos(position.z * 0.09 - uWaterTime * 1.05) * 0.08;`);
+  };
   const waterMesh = new THREE.Mesh(waterGeo, waterMat);
   waterMesh.position.y = WATER_LEVEL;
   waterMesh.receiveShadow = true;
@@ -234,6 +306,38 @@ export function createIslandWorld(seed = 8848): IslandWorld {
 
   // --- Instanced Vegetation, Boulders & Spirit Qi Crystals ---
   const dummy = new THREE.Object3D();
+  const obstacles = new WorldObstacles();
+  const treeMeshes: THREE.InstancedMesh[] = [];
+  const treeInstances = new Map<number, { meshes: THREE.InstancedMesh[]; index: number; matrix: THREE.Matrix4 }>();
+  let lastHarvested = new Set<number>();
+  let worldTime = 0;
+  const falling = new Map<number, number>();
+  const fallMatrix = new THREE.Matrix4(), pivotMatrix = new THREE.Matrix4(), spinMatrix = new THREE.Matrix4();
+  const pivot = new THREE.Vector3();
+  const hiddenMatrix = new THREE.Matrix4().makeScale(0, 0, 0);
+  const registerTree = (id: number, index: number, meshes: THREE.InstancedMesh[]) => {
+    const matrix = new THREE.Matrix4();
+    meshes[0].getMatrixAt(index, matrix);
+    treeInstances.set(id, { meshes, index, matrix });
+  };
+  const setHarvestedTrees = (ids: readonly number[]) => {
+    const next = new Set(ids);
+    for (const id of new Set([...lastHarvested, ...next])) {
+      if (lastHarvested.has(id) === next.has(id)) continue;
+      const item = treeInstances.get(id);
+      if (!item) continue;
+      if (next.has(id)) falling.set(id, worldTime);
+      else {
+        falling.delete(id);
+        for (const mesh of item.meshes) {
+          mesh.setMatrixAt(item.index, item.matrix);
+          mesh.instanceMatrix.needsUpdate = true;
+        }
+      }
+    }
+    lastHarvested = next;
+    obstacles.setHarvested(ids);
+  };
 
   // 1. Bamboo Groves (culms + foliage tops)
   const bambooPositions: Array<{ x: number; y: number; z: number; scale: number; rot: number }> = [];
@@ -262,17 +366,17 @@ export function createIslandWorld(seed = 8848): IslandWorld {
     const culmGeo = new THREE.CylinderGeometry(0.11, 0.16, 6.2, 6);
     culmGeo.translate(0, 3.1, 0);
     const culmMat = new THREE.MeshStandardMaterial({
-      color: 0x4ea854,
+      color: 0x78845a,
       roughness: 0.55,
     });
     const culmInst = new THREE.InstancedMesh(culmGeo, culmMat, bambooPositions.length);
     culmInst.castShadow = true;
     culmInst.receiveShadow = true;
 
-    const leafGeo = new THREE.ConeGeometry(1.15, 2.2, 6);
-    leafGeo.translate(0, 6.0, 0);
+    const leafGeo = foliageCards(2.2, 2.8, 6.0);
     const leafMat = new THREE.MeshStandardMaterial({
-      color: 0x2f8a4b,
+      color: 0x586e44,
+      map: leafTexture, alphaTest: 0.38, side: THREE.DoubleSide,
       roughness: 0.75,
     });
     const leafInst = new THREE.InstancedMesh(leafGeo, leafMat, bambooPositions.length);
@@ -285,7 +389,11 @@ export function createIslandWorld(seed = 8848): IslandWorld {
       dummy.updateMatrix();
       culmInst.setMatrixAt(idx, dummy.matrix);
       leafInst.setMatrixAt(idx, dummy.matrix);
+      obstacles.add({ id: idx, kind: 'tree', x: p.x, z: p.z, y: p.y, radius: .16*p.scale, height: 6.2*p.scale });
+      registerTree(idx, idx, [culmInst, leafInst]);
     });
+    culmInst.userData.treeIds = leafInst.userData.treeIds = bambooPositions.map((_, i) => i);
+    treeMeshes.push(culmInst, leafInst);
     group.add(culmInst, leafInst);
   }
 
@@ -318,13 +426,24 @@ export function createIslandWorld(seed = 8848): IslandWorld {
     const trunkInst = new THREE.InstancedMesh(trunkGeo, trunkMat, pinePositions.length);
     trunkInst.castShadow = true;
     trunkInst.receiveShadow = true;
+    const branches = Array.from({ length: 5 }, (_, i) => {
+      const angle = i * Math.PI * 2 / 5;
+      const branch = new THREE.CylinderGeometry(0.045, 0.13, 2.0, 5);
+      branch.rotateZ(0.95);
+      branch.rotateY(angle);
+      branch.translate(Math.cos(angle) * 0.72, 3.35 + i * 0.18, -Math.sin(angle) * 0.72);
+      return branch;
+    });
+    const branchGeo = mergeGeometries(branches)!;
+    branches.forEach((branch) => branch.dispose());
+    const branchInst = new THREE.InstancedMesh(branchGeo, trunkMat, pinePositions.length);
+    branchInst.castShadow = true;
 
-    const crownLowerGeo = new THREE.ConeGeometry(2.1, 2.4, 7);
-    crownLowerGeo.translate(0, 3.6, 0);
-    const crownUpperGeo = new THREE.ConeGeometry(1.45, 2.2, 7);
-    crownUpperGeo.translate(0, 5.1, 0);
+    const crownLowerGeo = foliageCards(4.2, 2.3, 3.6);
+    const crownUpperGeo = foliageCards(2.9, 2.5, 5.1);
     const pineMat = new THREE.MeshStandardMaterial({
-      color: 0x1e5c45,
+      color: 0x405b43,
+      map: leafTexture, alphaTest: 0.38, side: THREE.DoubleSide,
       roughness: 0.82,
     });
     const crownLowerInst = new THREE.InstancedMesh(crownLowerGeo, pineMat, pinePositions.length);
@@ -338,10 +457,16 @@ export function createIslandWorld(seed = 8848): IslandWorld {
       dummy.scale.setScalar(p.scale);
       dummy.updateMatrix();
       trunkInst.setMatrixAt(idx, dummy.matrix);
+      branchInst.setMatrixAt(idx, dummy.matrix);
       crownLowerInst.setMatrixAt(idx, dummy.matrix);
       crownUpperInst.setMatrixAt(idx, dummy.matrix);
+      obstacles.add({ id: 1000+idx, kind: 'tree', x: p.x, z: p.z, y: p.y, radius: .36*p.scale, height: 4*p.scale });
+      registerTree(1000+idx, idx, [trunkInst, branchInst, crownLowerInst, crownUpperInst]);
     });
-    group.add(trunkInst, crownLowerInst, crownUpperInst);
+    const pineMeshes = [trunkInst, branchInst, crownLowerInst, crownUpperInst];
+    for (const mesh of pineMeshes) mesh.userData.treeIds = pinePositions.map((_, i) => 1000+i);
+    treeMeshes.push(...pineMeshes);
+    group.add(...pineMeshes);
   }
 
   // 3. Boulders (shoreline, cliffs, mountain base)
@@ -371,6 +496,7 @@ export function createIslandWorld(seed = 8848): IslandWorld {
     dummy.rotation.set(rand() * Math.PI, rand() * Math.PI, rand() * Math.PI);
     dummy.scale.set(sx, sy, sz);
     dummy.updateMatrix();
+    obstacles.add({ id: 2000+bIdx, kind: 'rock', x, z, y: y-sy*.5, radius: Math.max(sx,sz)*.8, height: sy*1.5 });
     boulderInst.setMatrixAt(bIdx++, dummy.matrix);
   }
   boulderInst.count = bIdx;
@@ -404,12 +530,15 @@ export function createIslandWorld(seed = 8848): IslandWorld {
     dummy.rotation.set((rand() - 0.5) * 0.35, rand() * Math.PI * 2, (rand() - 0.5) * 0.35);
     dummy.scale.setScalar(scale);
     dummy.updateMatrix();
+    obstacles.add({ id: 3000+cIdx, kind: 'crystal', x, z, y, radius: .32*scale, height: 1.8*scale });
     crystalInst.setMatrixAt(cIdx++, dummy.matrix);
   }
   crystalInst.count = cIdx;
   group.add(crystalInst);
 
   // --- Central Ancient Wuxia Stone Altar & Torii-Style Spirit Gate ---
+  let updateAltar = (_elapsed: number): void => {};
+  if (options.showLegacyAltar !== false) {
   const altarGroup = new THREE.Group();
   altarGroup.position.set(0, ALTAR_HEIGHT, 0);
 
@@ -527,8 +656,7 @@ export function createIslandWorld(seed = 8848): IslandWorld {
   altarGroup.add(floatingCenter);
   group.add(altarGroup);
 
-  // Update loop for spirit-water ripples and levitating Spirit Gate runes
-  const update = (_dt: number, elapsed: number): void => {
+  updateAltar = (elapsed: number): void => {
     // Gentle levitation & rotation of central Spirit Gate rings and runes
     floatingCenter.position.y = 4.6 + Math.sin(elapsed * 1.6) * 0.28;
     outerRing.rotation.y = elapsed * 0.55;
@@ -547,21 +675,36 @@ export function createIslandWorld(seed = 8848): IslandWorld {
       );
       runeShards[i].rotation.y = -angle;
     }
+  };
+  }
 
-    // Subtle animated ripples on the Spirit-Water plane
-    for (let i = 0; i < waterPos.count; i++) {
-      const wx = waterBaseXZ[i * 2];
-      const wz = waterBaseXZ[i * 2 + 1];
-      const wave =
-        Math.sin(wx * 0.08 + elapsed * 1.3) * 0.09 +
-        Math.cos(wz * 0.09 - elapsed * 1.05) * 0.08;
-      waterPos.setY(i, wave);
+  // Update loop for spirit-water ripples and optional legacy altar.
+  const update = (_dt: number, elapsed: number): void => {
+    worldTime = elapsed;
+    for (const [id, start] of falling) {
+      const item = treeInstances.get(id);
+      if (!item) { falling.delete(id); continue; }
+      const t = Math.min(1, Math.max(0, (elapsed-start)/.8));
+      pivot.setFromMatrixPosition(item.matrix);
+      pivotMatrix.makeTranslation(pivot.x, pivot.y, pivot.z);
+      spinMatrix.makeRotationZ(t*t*1.35);
+      fallMatrix.makeTranslation(-pivot.x,-pivot.y,-pivot.z).premultiply(spinMatrix).premultiply(pivotMatrix).multiply(item.matrix);
+      for (const mesh of item.meshes) {
+        mesh.setMatrixAt(item.index, t >= 1 ? hiddenMatrix : fallMatrix);
+        mesh.instanceMatrix.needsUpdate = true;
+      }
+      if (t >= 1) falling.delete(id);
     }
-    waterPos.needsUpdate = true;
+    updateAltar(elapsed);
+    // Subtle animated ripples on the Spirit-Water plane
+    waterTime.value = elapsed;
   };
 
   return {
     group,
+    obstacles,
+    treeMeshes,
+    setHarvestedTrees,
     getHeightAt,
     update,
   };

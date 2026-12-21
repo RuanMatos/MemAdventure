@@ -39,7 +39,6 @@ const ALL_BODY_PARTS: BodyPartKey[] = [
 
 const DEFAULT_HEIGHT_FN = () => 0;
 
-useGLTF.preload(MODEL_PATH);
 
 function pickLandPoint(
   rng: () => number,

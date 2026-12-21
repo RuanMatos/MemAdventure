@@ -74,7 +74,7 @@ body,
 
 #pointer-hint {
   position: fixed;
-  top: 14px;
+  bottom: 12px;
   left: 50%;
   transform: translateX(-50%);
   padding: 6px 14px;
@@ -102,4 +102,136 @@ body,
     0 0 24px rgba(34, 211, 238, 0.18),
     inset 0 0 18px rgba(34, 211, 238, 0.08);
   backdrop-filter: blur(10px);
+}
+
+/* Shared interface finish for the realm. */
+.world-hint {
+  position: fixed;
+  left: 50%;
+  bottom: 54px;
+  transform: translateX(-50%);
+  z-index: 24;
+  max-width: min(90vw, 560px);
+  padding: 7px 15px;
+  border: 1px solid rgba(180, 164, 119, .42);
+  border-radius: 8px;
+  background: linear-gradient(135deg, rgba(19, 37, 39, .93), rgba(12, 25, 30, .9));
+  color: #e4d6b2;
+  box-shadow: 0 4px 18px #0004, inset 0 1px 0 #ffffff12;
+  backdrop-filter: blur(10px);
+  font-size: 12px;
+  letter-spacing: .025em;
+  text-align: center;
+  pointer-events: none;
+}
+button:focus-visible, select:focus-visible {
+  outline: 2px solid #b9e6d3;
+  outline-offset: 2px;
+}
+.sect-hud-root button, .litrpg-root button {
+  transition: background-color .16s ease, border-color .16s ease, box-shadow .16s ease;
+}
+@media (prefers-reduced-motion: reduce) {
+  .sect-hud-root button, .litrpg-root button { transition: none; }
+}
+
+.construction-panel {
+  max-height: calc(100vh - 285px);
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: #526e67 transparent;
+}
+.construction-panel button {
+  border-radius: 5px;
+}
+@media (max-height: 520px) {
+  .construction-panel { top: auto !important; bottom: 12px; max-height: 38vh; }
+}
+
+/* Jade and parchment interface */
+.resource-icon { width: 17px; height: 17px; color: #d8be83; flex: none; }
+#root .sect-topbar, #root .sect-onboarding, #root .sect-right-panel,
+#root .litrpg-hud, .construction-panel {
+  background: linear-gradient(145deg, rgba(23,39,39,.96), rgba(12,25,29,.95));
+  border: 1px solid rgba(164,151,111,.48);
+  border-radius: 12px;
+  box-shadow: 0 8px 24px #07101555, inset 0 1px 0 #ffffff0c;
+  backdrop-filter: blur(8px);
+}
+#root .sect-topbar { padding: 10px 16px; gap: 16px; }
+#root .sect-res-list { gap: 12px; }
+#root .sect-name-badge, #root .sect-card-head { color: #e6cb91; }
+#root .sect-disciple-card {
+  background: #263936;
+  border: 1px solid #52645b;
+  border-radius: 9px;
+  padding: 10px;
+}
+#root .sect-job-btn, #root .sect-mini-btn {
+  color: #d1ddd2;
+  border: 1px solid #52665d;
+  background: #293c37;
+  border-radius: 6px;
+  padding: 4px 7px;
+}
+#root .sect-job-btn.active { background: #365c4d; border-color: #83b99c; color: #eff7e7; }
+#root .sect-right-panel { width: 310px; padding: 12px; }
+#root .sect-disciple-list { max-height: min(42vh, 360px); scrollbar-width: thin; scrollbar-color: #587269 transparent; }
+#root .litrpg-inspect-card {
+  top: 72px; background: linear-gradient(145deg,#223632f5,#102124f5);
+  border-color: #847956; border-radius: 12px; box-shadow: 0 8px 24px #07101566;
+}
+#root:has(.litrpg-inspect-card) .sect-right-panel { display: none; }
+#root .litrpg-system-panel, #root .litrpg-sys-card {
+  background: linear-gradient(145deg,#213632f5,#102124f5);
+  border-color: #69705a; border-radius: 12px;
+}
+.construction-panel {
+  position: fixed; left: 18px; top: 265px; z-index: 26; width: 280px;
+  padding: 13px; color: #e4e9de; font: 12px system-ui, sans-serif;
+}
+.tool-heading { display: flex; align-items: baseline; gap: 9px; margin-bottom: 10px; }
+.tool-heading span { color: #d3b981; font-size: 10px; letter-spacing: .15em; }
+.tool-heading strong { font-size: 15px; font-weight: 600; }
+.tool-tabs, .tool-grid { display: flex; gap: 5px; }
+.tool-tabs { padding: 3px; border-radius: 8px; background: #101f20; }
+.construction-panel button, .construction-panel select {
+  color: #e1e8dc; background: #293c37; border: 1px solid #50645b;
+  border-radius: 6px; padding: 6px 8px; font: inherit; cursor: pointer;
+}
+.tool-tabs button { flex: 1; border-color: transparent; background: transparent; padding: 6px 3px; }
+.construction-panel button[aria-selected="true"], .construction-panel button[aria-pressed="true"] {
+  background: #395c4e; border-color: #779b81; color: #f3ebcf;
+}
+.construction-panel button:hover { border-color: #a3b6a2; }
+.construction-panel button:disabled { opacity: .45; cursor: default; }
+.tool-content { display: grid; gap: 9px; padding-top: 12px; max-height: 48vh; overflow-y: auto; }
+.tool-stat { display: flex; justify-content: space-between; align-items: baseline; }
+.tool-stat strong, .tool-content > strong { color: #e6cb91; font-size: 14px; }
+.tool-stat span, .tool-content p { color: #b4c4b9; }
+.tool-grid > * { flex: 1; text-align: center; }
+.tool-grid.three, .tool-grid.four { display: grid; grid-template-columns: repeat(3, 1fr); }
+.tool-grid.four { grid-template-columns: repeat(4, 1fr); }
+.tool-note { font-size: 11px; line-height: 1.4; }
+.frame-meter {
+  position: fixed; right: 18px; bottom: 18px; z-index: 50; padding: 8px 12px;
+  color: #d7e7d9; background: #182b29ed; border: 1px solid #657c6a; border-radius: 8px;
+  font: 12px system-ui; pointer-events: none;
+}
+@media (max-height: 560px) {
+  .construction-panel { top: auto; bottom: 12px; }
+  .tool-content { max-height: 28vh; }
+}
+@media (max-width: 1200px) {
+  #root .sect-topbar { top: 10px; padding: 7px 10px; gap: 9px; }
+  #root .sect-res-list { gap: 7px; }
+  #root .litrpg-hud { top: 72px; }
+  #root .sect-onboarding { top: 74px; }
+  #root:has(.litrpg-hud) .sect-onboarding { top: 202px; }
+  .construction-panel { top: 187px; }
+  #root:has(.litrpg-hud) .construction-panel { top: 315px; }
+  #root .sect-right-panel { width: 270px; right: 12px; }
+}
+@media (max-height: 560px) and (max-width: 1200px) {
+  .construction-panel, #root:has(.litrpg-hud) .construction-panel { top: auto; bottom: 8px; }
 }

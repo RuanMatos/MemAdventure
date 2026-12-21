@@ -37,13 +37,14 @@ function findBlenderExecutable() {
 const mode = process.argv[2] ?? 'generate';
 const scriptMap = {
   generate: join(rootDir, 'scripts', 'generate_creature_parts.py'),
-  export: join(rootDir, 'scripts', 'export_creature_parts.py')
+  export: join(rootDir, 'scripts', 'export_creature_parts.py'),
+  player: join(rootDir, 'scripts', 'blender_wuxia_character.py')
 };
 
 const scriptPath = scriptMap[mode];
 if (!scriptPath || !existsSync(scriptPath)) {
   console.error(`Unknown mode "${mode}" or missing script: ${scriptPath ?? '(none)'}`);
-  console.error('Usage: node scripts/run-blender.mjs <generate|export>');
+  console.error('Usage: node scripts/run-blender.mjs <generate|export|player>');
   process.exit(1);
 }
 

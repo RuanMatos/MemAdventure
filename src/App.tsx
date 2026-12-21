@@ -30,6 +30,7 @@ export function App() {
   });
 
   const [isPointerLocked, setIsPointerLocked] = useState(false);
+  const [isTactical, setIsTactical] = useState(true);
   const [selectedAgent, setSelectedAgent] = useState<EntityAgent | null>(null);
 
   // Sync ref for instant Qi checks in R3F attack callback
@@ -144,18 +145,19 @@ export function App() {
         onRegenQi={handleRegenQi}
         onLogEvent={handleLogEvent}
         onSelectAgent={setSelectedAgent}
+        onControlModeChange={setIsTactical}
       />
 
-      <div id="pointer-hint" className={isPointerLocked ? 'hidden' : ''}>
+      {!isTactical && <div id="pointer-hint" className={isPointerLocked ? 'hidden' : ''}>
         Click to Lock Mouse • [V] 1st/3rd Person • [Tab/K] System
-      </div>
+      </div>}
 
-      <LitRPGSystemOverlay
+      {(!isTactical || state.isSystemOpen || selectedAgent) && <LitRPGSystemOverlay
         state={state}
         onToggleSystem={handleToggleSystem}
         selectedAgent={selectedAgent}
         onClearSelectedAgent={() => setSelectedAgent(null)}
-      />
+      />}
     </>
   );
 }

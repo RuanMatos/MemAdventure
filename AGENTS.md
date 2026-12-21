@@ -93,6 +93,18 @@ GameWeb/
 
 ---
 
+## Projeto nativo Godot
+
+O projeto Godot 4.8 está em `godot/project.godot`. A versão web em `src/` permanece disponível. Leia `docs/GODOT_MIGRATION.md` para os contratos, diferenças e estado da migração.
+
+- Cena principal e integração em `godot/scenes/island.tscn` e `godot/scripts/island.gd`.
+- Jogador, câmera, progresso e clima em `godot/scripts/player.gd`, `tactical_camera.gd`, `player_progress.gd` e `atmosphere.gd`.
+- Seita e visualização em `godot/scripts/colony/`, fauna em `godot/scripts/wildlife/` e interface e efeitos em `godot/scripts/presentation/`.
+- A ilha em `godot/data/island.json` é gerada por `node scripts/export-godot-world.mjs`. A semente e as coordenadas devem permanecer alinhadas ao jogo web.
+- Execute `.\scripts\run-godot.ps1 -Test` após mudanças nativas. Use `.\scripts\run-godot.ps1` para jogar e `-Editor` para abrir o editor.
+- Não versione caches e dados locais em `godot/.godot/`, `godot/.runtime/` ou `godot/.runtime-test/`. Os saves nativos têm formato próprio.
+- Preserve os contratos públicos da versão web. Registre mudanças de integração e diferenças de comportamento em `docs/GODOT_MIGRATION.md`.
+
 ## 5. Histórico de Registro de Bugs Encontrados e Corrigidos
 
 ### Modelo Padrão para Novos Registros
@@ -148,3 +160,162 @@ GameWeb/
   3. Validado com `npx tsc --noEmit` e `npm run build` saindo com código `0`.
 - **Arquivos:** `tsconfig.json`, `vite.config.ts`.
 - **Prevenção:** Validar `npx tsc --noEmit` sempre que adicionar novas extensões ou plugins de build.
+
+### [2026-11-17] Perda de produção fracionária da seita
+- **Sintoma:** Recursos de coleta e pedras espirituais cresciam abaixo das taxas configuradas ou permaneciam parados.
+- **Causa Raiz:** `tickSectSimulation` aplicava `Math.floor(valor * 10) / 10` a cada passo de 0,25 s, descartando frações acumuladas.
+- **Como foi corrigido (Passo a Passo Técnico / Código ou Comando):**
+  1. Em `src/sect/SectSimulation.ts`, os recursos retornados preservam os valores fracionários com `...resources`. O HUD continua usando `Math.floor` apenas na apresentação.
+  2. O passo de 0,25 s passou a ser agendado em `GameWorld`; o tempo de eventos `eventCooldown` fica no estado da seita.
+  3. Executados `node --test scripts/test-sect.mjs`, `npx tsc --noEmit` e `npm run build`.
+- **Arquivos:** `src/sect/SectSimulation.ts`, `src/components/GameCanvas.tsx`, `scripts/test-sect.mjs`.
+- **Prevenção:** Testar a soma de produção após múltiplos passos antes de arredondar valores exibidos.
+
+### [2026-11-17] Bundle JavaScript acima do limite do Vite
+- **Sintoma:** `npm run build` gerava um arquivo JavaScript de aproximadamente 1,55 MB e emitia aviso de tamanho.
+- **Causa Raiz:** A configuração padrão agrupava a aplicação e as dependências 3D em um único arquivo.
+- **Como foi corrigido (Passo a Passo Técnico / Código ou Comando):**
+  1. Em `vite.config.ts`, configurado `build.rollupOptions.output.manualChunks` para separar Three.js, React, R3F, helpers e pós-processamento.
+  2. Mantidos N8AO e postprocessing no mesmo arquivo para evitar dependência circular entre chunks.
+  3. Executados `npx tsc --noEmit`, `npm run build` e `node --test scripts/test-sect.mjs`. A prévia de produção foi aberta no navegador e o modo tático foi acionado.
+- **Arquivos:** `vite.config.ts`, `AGENTS.md`.
+- **Prevenção:** Conferir os avisos de tamanho e dependências circulares após atualizar bibliotecas ou a configuração de chunks.
+
+### [2026-11-17] Parâmetro não utilizado no abrigo inicial
+- **Sintoma:** O typecheck informou TS6133 para `getHeightAt` em `ConstructionPhysics.ts`.
+- **Causa Raiz:** A nova montagem do abrigo inicial deixou de consultar a função de altura recebida.
+- **Como foi corrigido (Passo a Passo Técnico / Código ou Comando):**
+  1. Renomeado o parâmetro para `_getHeightAt` em `ConstructionPhysics.ts`, preservando a assinatura para os consumidores.
+  2. Executados `npx tsc --noEmit`, `npm run build` e os testes de seita, construção, relógio e produção.
+- **Arquivos:** `src/sect/ConstructionPhysics.ts`, `AGENTS.md`.
+- **Prevenção:** Conferir parâmetros após mudanças no abrigo inicial e executar o typecheck.
+
+### [2026-11-17] Trabalhador desviava da coleta de materiais
+- **Sintoma:** O teste de construção não concluía a ordem após 300 passos.
+- **Causa Raiz:** Ao chegar ao depósito, a lógica genérica de tarefas atribuía um destino aleatório ao trabalhador de construção.
+- **Como foi corrigido (Passo a Passo Técnico / Código ou Comando):**
+  1. Em `src/sect/SectSimulation.ts`, excluído `build` da seleção genérica de destinos com `job !== 'idle' && job !== 'build'`.
+  2. Executados `node --test scripts/test-construction-work.mjs`, `npx tsc --noEmit` e `npm run build`.
+- **Arquivos:** `src/sect/SectSimulation.ts`, `scripts/test-construction-work.mjs`, `AGENTS.md`.
+- **Prevenção:** Testar tarefas com destinos controlados antes de incluir novos comportamentos autônomos.
+
+### [2026-11-17] Importação de tipo sem uso na fila de obras
+- **Sintoma:** TypeScript informou TS6196 para `Disciple` em `ConstructionWork.ts`.
+- **Causa Raiz:** O tipo foi importado e a implementação passou a inferir o tipo dos trabalhadores.
+- **Como foi corrigido (Passo a Passo Técnico / Código ou Comando):**
+  1. Removido `Disciple` do import de `SectSimulation` em `src/sect/ConstructionWork.ts`.
+  2. Executados `npx tsc --noEmit` e `npm run build`.
+- **Arquivos:** `src/sect/ConstructionWork.ts`, `AGENTS.md`.
+- **Prevenção:** Remover imports de tipos que deixaram de ser utilizados.
+
+### [2026-11-17] Custo repetido de navegação e água
+- **Sintoma:** A simulação podia gastar muito tempo em buscas sem caminho e na atualização de vértices da água.
+- **Causa Raiz:** A busca ordenava a fila a cada passo e reconstruía rotas repetidamente. A água recalculava seus vértices a cada quadro.
+- **Como foi corrigido (Passo a Passo Técnico / Código ou Comando):**
+  1. Em `ConstructionPhysics.ts`, substituída a ordenação por fila de prioridade e adicionado cache de alturas por busca.
+  2. Em `ConstructionNavigation.ts` e `SectSimulation.ts`, reutilizado o grafo de superfícies e limitado o intervalo de novas tentativas.
+  3. Em `IslandGenerator.ts`, transferido o cálculo de ondas ao shader de vértices. Executados os testes de desempenho e `npm run build`.
+- **Arquivos:** `src/sect/ConstructionPhysics.ts`, `src/sect/ConstructionNavigation.ts`, `src/sect/SectSimulation.ts`, `src/world/IslandGenerator.ts`, `scripts/test-performance-appearance.mjs`.
+- **Prevenção:** Manter buscas limitadas e evitar alterações de vértices na CPU a cada quadro.
+
+### [2026-12-21] Entidades humanoides roxas antigas na cena
+- **Sintoma:** Modelos geométricos roxos apareciam próximos à seita no modo de câmera do jogador.
+- **Causa Raiz:** `GameWorld` ainda montava `ProceduralCrowd` e criava `ProceduralMobManager` no modo do jogador, junto dos discípulos e da fauna nova.
+- **Como foi corrigido (Passo a Passo Técnico / Código ou Comando):**
+  1. Em `src/components/GameCanvas.tsx`, removida a montagem de `ProceduralCrowd` e a criação, atualização e limpeza de `ProceduralMobManager`.
+  2. `WildlifeWorld` passou a ser montado nos dois modos de câmera. Mantida a camada `SectWorldLayer` dos discípulos.
+  3. Removidos o import sem uso de `Suspense` e o parâmetro não utilizado foi renomeado para `_playerPos` após o typecheck apontar TS6133.
+  4. Executados `npx tsc --noEmit`, `npm run build` e os testes em `scripts/test-*.mjs`.
+- **Arquivos:** `src/components/GameCanvas.tsx`, `AGENTS.md`.
+- **Prevenção:** Ao adicionar uma população, conferir as montagens em ambos os modos de câmera para evitar a duplicação de modelos antigos.
+
+### [2026-12-21] Obstáculos atravessáveis e coleta sem árvores
+- **Sintoma:** O jogador atravessava elementos do cenário e a coleta dos discípulos gerava madeira sem remover árvores.
+- **Causa Raiz:** A verificação de movimento considerava apenas construções modulares. A produção de coleta era calculada diretamente por tempo.
+- **Como foi corrigido (Passo a Passo Técnico / Código ou Comando):**
+  1. Em `IslandGenerator.ts`, registrados os obstáculos e as matrizes das árvores. `WorldObstacles.blocked` consulta os obstáculos por região.
+  2. Em `PlayerController.tsx`, adicionados passos menores de deslocamento, aceleração gradual e interação E. Em `SectSimulation.ts`, a coleta reserva uma árvore e registra sua remoção após três segundos.
+  3. Em `GameCanvas.tsx`, ligada a coleta à cena e à persistência. Em `ConstructionHUD.tsx`, deslocado o painel de construção para evitar sobreposição com o guia.
+  4. Corrigida a codificação UTF-8 de `GameCanvas.tsx` após verificar caracteres inválidos na prévia. Executados `npx tsc --noEmit`, `npm run build` e `node --test scripts/test-*.mjs`.
+- **Arquivos:** `src/world/WorldObstacles.ts`, `src/world/IslandGenerator.ts`, `src/components/PlayerController.tsx`, `src/components/GameCanvas.tsx`, `src/components/ConstructionHUD.tsx`, `src/components/DiscipleModel.tsx`, `src/components/SectWorldLayer.tsx`, `src/sect/SectSimulation.ts`, `src/sect/ColonySave.ts`, `src/style.css`, `scripts/test-world-obstacles.mjs`.
+- **Prevenção:** Testar obstáculos e coleta ao adicionar vegetação instanciada e verificar a codificação dos arquivos de interface.
+
+### [2026-12-21] Movimento com salto de fase
+- **Sintoma:** A mudança entre repouso e caminhada podia causar um salto na pose dos discípulos e na animação da fauna.
+- **Causa Raiz:** A fase era recalculada multiplicando o tempo absoluto por velocidades diferentes.
+- **Como foi corrigido (Passo a Passo Técnico / Código ou Comando):**
+  1. Criado `advanceMotion` em `src/animation/MotionBlend.ts` para acumular a fase e suavizar os pesos.
+  2. Integrado em `DiscipleModel.tsx`, `PlayerController.tsx` e `WildlifeWorld.tsx`. Removida a variável `clock` sem uso apontada pelo TS6133.
+  3. Executados `npx tsc --noEmit`, `npm run build` e `node --test scripts/test-*.mjs`.
+- **Arquivos:** `src/animation/MotionBlend.ts`, `src/components/DiscipleModel.tsx`, `src/components/PlayerController.tsx`, `src/components/WildlifeWorld.tsx`, `src/components/SectWorldLayer.tsx`, `scripts/test-motion.mjs`.
+- **Prevenção:** Testar início, parada e mudança de estado com pesos intermediários.
+
+### [2026-12-21] Travamentos e texto corrompido na interface
+- **Sintoma:** O painel de construção mostrava caracteres como `Ã`, e o jogo registrava erros repetidos em `FrameBudget` após atualização no navegador.
+- **Causa Raiz:** Textos UTF-8 foram interpretados com outra codificação. A atualização de desenvolvimento preservou uma referência sem o novo vetor de amostras.
+- **Como foi corrigido (Passo a Passo Técnico / Código ou Comando):**
+  1. Corrigidos os textos de `ConstructionHUD.tsx` e `GameCanvas.tsx`. Organizados os controles em abas.
+  2. Em `FrameBudget.tsx`, a referência é reinicializada quando não contém `bins`. O medidor F3 mostra FPS e tempo de quadro p95.
+  3. Em `GameCanvas.tsx`, a seleção de árvores usa raycast apenas no clique. Os modelos de discípulos e fauna usam volumes simples para seleção.
+  4. Executados `npx tsc --noEmit`, `npm run build` e `node --test scripts/test-*.mjs`. Conferidos os menus e o console no Chrome.
+- **Arquivos:** `src/components/FrameBudget.tsx`, `src/components/GameCanvas.tsx`, `src/components/ConstructionHUD.tsx`, `src/components/SectWorldLayer.tsx`, `src/components/WildlifeWorld.tsx`, `src/style.css`.
+- **Prevenção:** Validar mudanças de estado preservado durante atualizações de desenvolvimento e conferir o console após navegar.
+
+### [2026-12-21] Exportação e nascimento do protótipo Godot
+- **Sintoma:** O exportador concluía com erros de varredura do Vite ao encerrar. A câmera inicial ficava perto de árvores e rochas, e a vegetação aparecia desbotada.
+- **Causa Raiz:** O servidor temporário iniciava a descoberta de dependências da aplicação web. O ponto de nascimento coincidia com obstáculos da ilha exportada. As cores de instância eram enviadas sem conversão de sRGB para linear.
+- **Como foi corrigido (Passo a Passo Técnico / Código ou Comando):**
+  1. Em `scripts/export-godot-world.mjs`, configurados `optimizeDeps: { noDiscovery: true, include: [] }` e `watch: null` para carregar somente os módulos necessários.
+  2. Em `godot/scripts/island.gd`, movido o nascimento para `(0, height_at(0, 2), 2)`, longe dos obstáculos, e aplicada a conversão `srgb_to_linear()` às cores das instâncias.
+  3. Executados `node scripts/export-godot-world.mjs` e `.\scripts\run-godot.ps1 -Test`. A cena também foi aberta com Vulkan na RTX 3050.
+- **Arquivos:** `scripts/export-godot-world.mjs`, `godot/scripts/island.gd`, `godot/tests/smoke.gd`, `scripts/run-godot.ps1`, `AGENTS.md`.
+- **Prevenção:** Verificar obstáculos perto do nascimento e da câmera e executar os testes de importação e colisão após regenerar a ilha.
+
+### [2026-12-21] Escrita de logs do Godot durante testes
+- **Sintoma:** O Godot informava falha ao criar `user://logs` durante testes na sessão.
+- **Causa Raiz:** O processo de teste não tinha acesso de escrita à pasta de dados de usuário padrão.
+- **Como foi corrigido (Passo a Passo Técnico / Código ou Comando):**
+  1. Em `scripts/run-godot.ps1`, definidos `APPDATA` e `LOCALAPPDATA` para `godot/.runtime` apenas no processo do teste.
+  2. Adicionado `.runtime/` ao `godot/.gitignore` e executado `.\scripts\run-godot.ps1 -Test`.
+- **Arquivos:** `scripts/run-godot.ps1`, `godot/.gitignore`, `AGENTS.md`.
+- **Prevenção:** Usar o script de execução para manter os logs de teste em uma pasta gravável.
+
+### [2026-12-21] Divergência de terreno e teste de colisão no Godot
+- **Sintoma:** A primeira exportação usava uma semente diferente da web. O teste de altura atingia o abrigo ao consultar o terreno.
+- **Causa Raiz:** O exportador usava 8848 enquanto `GameCanvas.tsx` usa 2026. A consulta do teste incluía corpos de construção.
+- **Como foi corrigido (Passo a Passo Técnico / Código ou Comando):**
+  1. Em `scripts/export-godot-world.mjs`, usado `createIslandWorld(2026, { showLegacyAltar: false })` e regenerado `godot/data/island.json`.
+  2. Em `island.gd`, o terreno passou a usar `collision_layer = 3`. Em `tests/smoke.gd`, a consulta de altura usa `collision_mask = 2`.
+  3. Executados os testes nativos de cena, seita, fauna e apresentação.
+- **Arquivos:** `scripts/export-godot-world.mjs`, `godot/data/island.json`, `godot/scripts/island.gd`, `godot/tests/smoke.gd`.
+- **Prevenção:** Conferir a semente compartilhada e separar consultas de terreno de outros corpos físicos.
+
+### [2026-12-21] Inferência de tipos na cena e navegação Godot
+- **Sintoma:** O Godot recusava carregar scripts por não conseguir inferir tipos de variáveis.
+- **Causa Raiz:** Expressões com valores dinâmicos eram declaradas com inferência estática.
+- **Como foi corrigido (Passo a Passo Técnico / Código ou Comando):**
+  1. Em `island.gd`, declarado `point: Vector3` ao calcular a posição do efeito de Qi.
+  2. Em `ColonyController.gd`, declarado `ground_target: bool` na busca de rota vertical.
+  3. Executado `.\scripts\run-godot.ps1 -Test` para validar os scripts e as cenas.
+- **Arquivos:** `godot/scripts/island.gd`, `godot/scripts/colony/ColonyController.gd`, `AGENTS.md`.
+- **Prevenção:** Tipar resultados de acessos dinâmicos e executar o teste nativo após mudanças.
+
+### [2026-12-21] Executor de testes PowerShell
+- **Sintoma:** O teste falhava ao iniciar a lista de scripts e, depois, reportava falha mesmo com o teste de cena aprovado.
+- **Causa Raiz:** PowerShell trata `$test` e o parâmetro `$Test` como o mesmo nome. A busca por `FAIL` também encontrava a palavra `failures` na saída de sucesso.
+- **Como foi corrigido (Passo a Passo Técnico / Código ou Comando):**
+  1. Em `scripts/run-godot.ps1`, renomeada a variável do laço para `$testName`.
+  2. A expressão passou a usar `-cmatch` com limites de palavra em `\bFAIL\b`.
+  3. Executado `.\scripts\run-godot.ps1 -Test` com os quatro testes aprovados.
+- **Arquivos:** `scripts/run-godot.ps1`, `AGENTS.md`.
+- **Prevenção:** Evitar nomes de variável que diferem de parâmetros apenas pela capitalização e testar as saídas de sucesso e falha.
+
+### [2026-12-21] Recursos e recrutamento no Godot
+- **Sintoma:** Um discípulo recrutado podia aparecer fora da ilha. A colheita acumulava alimento e ervas na produção sem transferi-los aos recursos.
+- **Causa Raiz:** A posição de nascimento usava o identificador numérico crescente. O fim de `tick` não transferia os resultados da produção.
+- **Como foi corrigido (Passo a Passo Técnico / Código ou Comando):**
+  1. Em `ColonyController.gd`, `recruit` escolhe uma posição próxima ao centro e usa o índice da lista para o nome.
+  2. `tick` soma `production.food` e `production.herbs` aos recursos e zera os acumuladores. `harvest_tree` concede oito unidades em um único lugar.
+  3. Acrescentados testes de recrutamento e colheita em `godot/tests/colony.gd`.
+- **Arquivos:** `godot/scripts/colony/ColonyController.gd`, `godot/scripts/island.gd`, `godot/tests/colony.gd`, `AGENTS.md`.
+- **Prevenção:** Validar posição de novos discípulos e transferência de produção nos testes da seita.

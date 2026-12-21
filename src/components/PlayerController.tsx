@@ -1,43 +1,108 @@
-import { useEffect, useRef } from 'react';
+import { Suspense, useEffect, useMemo, useRef } from 'react';
+import { advanceMotion } from '../animation/MotionBlend';
 import { useFrame, useThree } from '@react-three/fiber';
+import { useAnimations, useGLTF } from '@react-three/drei';
 import * as THREE from 'three';
+import { clone as cloneSkeleton } from 'three/examples/jsm/utils/SkeletonUtils.js';
 
 export interface PlayerControllerProps {
   getHeightAt: (x: number, z: number) => number;
   playerPosRef: React.MutableRefObject<THREE.Vector3>;
   isSystemOpen: boolean;
+  disabled?: boolean;
+  isPositionBlocked?: (x: number, z: number, feetY: number) => boolean;
+  getWalkHeightAt?: (x: number, z: number, feetY: number, ground: number) => number;
   onCameraModeChange: (mode: '1st' | '3rd') => void;
   onPointerLockChange: (locked: boolean) => void;
+  onInteract: () => boolean;
   onQiAttack: (origin: THREE.Vector3, dir: THREE.Vector3, playerPos: THREE.Vector3) => void;
+}
+
+const WUXIA_PLAYER_MODEL_URL = '/models/wuxia_player.glb';
+
+function WuxiaPlayerModel({
+  isMovingRef,
+  isSprintingRef
+}: {
+  isMovingRef: React.MutableRefObject<boolean>;
+  isSprintingRef: React.MutableRefObject<boolean>;
+}) {
+  const { scene, animations } = useGLTF(WUXIA_PLAYER_MODEL_URL);
+  const modelRef = useRef<THREE.Group>(null);
+  const motion = useRef({ phase: 0, travel: 0, work: 0 });
+
+  const clonedScene = useMemo(() => {
+    const cloned = cloneSkeleton(scene);
+    cloned.traverse((obj) => {
+      if (obj instanceof THREE.Mesh) {
+        obj.castShadow = true;
+        obj.receiveShadow = true;
+      }
+    });
+    return cloned;
+  }, [scene]);
+
+  const { actions } = useAnimations(animations, modelRef);
+
+  useEffect(() => {
+    for (const name of ['Idle', 'Walk']) {
+      const action = actions[name];
+      if (action) action.reset().setEffectiveWeight(name === 'Idle' ? 1 : 0).play();
+    }
+    return () => { Object.values(actions).forEach(action => action?.stop()); };
+  }, [actions]);
+
+  useFrame((_, delta) => {
+    const m = motion.current = advanceMotion(motion.current, delta,
+      isMovingRef.current ? (isSprintingRef.current ? 1 : .65) : 0, 0);
+    const walk = actions['Walk'], idle = actions['Idle'];
+    const weight = Math.min(1, m.travel / .65);
+    walk?.setEffectiveWeight(weight);
+    idle?.setEffectiveWeight(1-weight);
+    if (walk) walk.timeScale = .9 + m.travel * .65;
+  });
+
+  // Rotate PI around Y so the -Z / +Y Blender model faces forward along playerYaw
+  return (
+    <group ref={modelRef} rotation={[0, Math.PI, 0]}>
+      <primitive object={clonedScene} />
+    </group>
+  );
 }
 
 export function PlayerController({
   getHeightAt,
   playerPosRef,
   isSystemOpen,
+  disabled = false,
+  isPositionBlocked,
+  getWalkHeightAt,
   onCameraModeChange,
   onPointerLockChange,
+  onInteract,
   onQiAttack
 }: PlayerControllerProps) {
   const { camera, gl } = useThree();
 
   const cultivatorRef = useRef<THREE.Group>(null);
-  const leftLegRef = useRef<THREE.Group>(null);
-  const rightLegRef = useRef<THREE.Group>(null);
-  const swordRef = useRef<THREE.Group>(null);
-  const qiHaloRef = useRef<THREE.Mesh>(null);
 
   const velocityRef = useRef(new THREE.Vector3());
   const yawRef = useRef(0);
   const pitchRef = useRef(-0.08);
   const isGroundedRef = useRef(false);
+  const isMovingRef = useRef(false);
+  const isSprintingRef = useRef(false);
   const cameraModeRef = useRef<'1st' | '3rd'>('3rd');
   const cameraBlendRef = useRef(1);
-  const walkPhaseRef = useRef(0);
+  const interactionTimeRef = useRef(0);
+  const gestureRef = useRef<THREE.Group>(null);
+  const cameraDistanceRef = useRef(4.6);
+  const bodyYawRef = useRef(0);
   const attackCooldownRef = useRef(0);
   const keysRef = useRef(new Set<string>());
   const isPointerLockedRef = useRef(false);
   const isSystemOpenRef = useRef(isSystemOpen);
+  const disabledRef = useRef(disabled);
 
   // Reusable vectors
   const forwardVec = useRef(new THREE.Vector3());
@@ -56,6 +121,16 @@ export function PlayerController({
     }
   }, [isSystemOpen]);
 
+  useEffect(() => {
+    disabledRef.current = disabled;
+    if (disabled) {
+      keysRef.current.clear();
+      if (document.pointerLockElement) {
+        document.exitPointerLock();
+      }
+    }
+  }, [disabled]);
+
   // Snap initial player Y to terrain
   useEffect(() => {
     const startH = getHeightAt(playerPosRef.current.x, playerPosRef.current.z);
@@ -66,7 +141,7 @@ export function PlayerController({
     const canvas = gl.domElement;
 
     const triggerAttack = () => {
-      if (attackCooldownRef.current > 0 || isSystemOpenRef.current) return;
+      if (attackCooldownRef.current > 0 || isSystemOpenRef.current || disabledRef.current) return;
       attackCooldownRef.current = 0.35;
 
       const dir = new THREE.Vector3(0, 0, -1).applyEuler(
@@ -83,7 +158,7 @@ export function PlayerController({
     };
 
     const handleMouseMove = (e: MouseEvent) => {
-      if (!isPointerLockedRef.current || isSystemOpenRef.current) return;
+      if (!isPointerLockedRef.current || isSystemOpenRef.current || disabledRef.current) return;
       const sensitivity = 0.0022;
       yawRef.current -= e.movementX * sensitivity;
       pitchRef.current -= e.movementY * sensitivity;
@@ -92,7 +167,7 @@ export function PlayerController({
     };
 
     const handleMouseDown = (e: MouseEvent) => {
-      if (e.button !== 0 || isSystemOpenRef.current) return;
+      if (e.button !== 0 || isSystemOpenRef.current || disabledRef.current) return;
       if (!isPointerLockedRef.current) {
         canvas.requestPointerLock();
         return;
@@ -101,6 +176,7 @@ export function PlayerController({
     };
 
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (disabledRef.current) return;
       const code = e.code;
       if (code === 'KeyV' && !e.repeat) {
         const nextMode = cameraModeRef.current === '3rd' ? '1st' : '3rd';
@@ -110,7 +186,7 @@ export function PlayerController({
       }
 
       if (code === 'KeyE' && !e.repeat && !isSystemOpenRef.current) {
-        triggerAttack();
+        if (onInteract()) interactionTimeRef.current = .8;
         return;
       }
 
@@ -134,20 +210,22 @@ export function PlayerController({
       window.removeEventListener('keydown', handleKeyDown);
       window.removeEventListener('keyup', handleKeyUp);
     };
-  }, [gl.domElement, onCameraModeChange, onPointerLockChange, onQiAttack, playerPosRef]);
+  }, [gl.domElement, onCameraModeChange, onPointerLockChange, onQiAttack, onInteract, playerPosRef]);
 
-  useFrame((state, delta) => {
+  useFrame((_, delta) => {
     const dt = Math.min(delta, 0.05);
-    const elapsed = state.clock.elapsedTime;
     const playerPos = playerPosRef.current;
     const vel = velocityRef.current;
+    interactionTimeRef.current = Math.max(0, interactionTimeRef.current-dt);
+    if (gestureRef.current) gestureRef.current.rotation.x =
+      Math.sin(Math.PI*interactionTimeRef.current/.8)*.18;
 
     if (attackCooldownRef.current > 0) {
       attackCooldownRef.current = Math.max(0, attackCooldownRef.current - dt);
     }
 
     const keys = keysRef.current;
-    const systemOpen = isSystemOpenRef.current;
+    const systemOpen = isSystemOpenRef.current || disabledRef.current;
 
     forwardVec.current.set(-Math.sin(yawRef.current), 0, -Math.cos(yawRef.current)).normalize();
     rightVec.current.set(Math.cos(yawRef.current), 0, -Math.sin(yawRef.current)).normalize();
@@ -166,8 +244,12 @@ export function PlayerController({
     const sprinting = keys.has('ShiftLeft') || keys.has('ShiftRight');
     const speed = sprinting ? 14.5 : 8.2;
 
-    vel.x = moveDir.current.x * speed;
-    vel.z = moveDir.current.z * speed;
+    isMovingRef.current = isMoving && isGroundedRef.current;
+    isSprintingRef.current = sprinting;
+
+    const response = 1 - Math.exp(-(isMoving ? 12 : 16) * dt);
+    vel.x += (moveDir.current.x * speed - vel.x) * response;
+    vel.z += (moveDir.current.z * speed - vel.z) * response;
 
     if (!systemOpen && keys.has('Space') && isGroundedRef.current) {
       vel.y = 9.5;
@@ -175,7 +257,17 @@ export function PlayerController({
     }
     vel.y -= 24.0 * dt;
 
-    playerPos.addScaledVector(vel, dt);
+    // Small swept steps prevent crossing thin walls at low frame rates.
+    const steps = Math.max(1, Math.ceil(Math.hypot(vel.x,vel.z)*dt/.16));
+    for (let i=0; i<steps; i++) {
+      const nx = playerPos.x + vel.x*dt/steps;
+      if (!isPositionBlocked?.(nx,playerPos.z,playerPos.y)) playerPos.x = nx;
+      else vel.x = 0;
+      const nz = playerPos.z + vel.z*dt/steps;
+      if (!isPositionBlocked?.(playerPos.x,nz,playerPos.y)) playerPos.z = nz;
+      else vel.z = 0;
+    }
+    playerPos.y += vel.y * dt;
 
     // Clamp to island world bounds
     const maxRadius = 78;
@@ -187,7 +279,8 @@ export function PlayerController({
     }
 
     const terrainY = getHeightAt(playerPos.x, playerPos.z);
-    const floorY = Math.max(terrainY, -0.3);
+    const groundY = Math.max(terrainY, -0.3);
+    const floorY = getWalkHeightAt?.(playerPos.x, playerPos.z, playerPos.y, groundY) ?? groundY;
     if (playerPos.y <= floorY) {
       playerPos.y = floorY;
       vel.y = 0;
@@ -200,36 +293,34 @@ export function PlayerController({
     const targetBlend = cameraModeRef.current === '3rd' ? 1 : 0;
     cameraBlendRef.current += (targetBlend - cameraBlendRef.current) * Math.min(1, dt * 10);
 
-    // Update cultivator mesh
+    // Update cultivator mesh visibility & transform (always visible in tactical mode)
     if (cultivatorRef.current) {
-      cultivatorRef.current.visible = cameraBlendRef.current > 0.15;
+      cultivatorRef.current.visible = disabledRef.current || cameraBlendRef.current > 0.15;
       cultivatorRef.current.position.copy(playerPos);
-      cultivatorRef.current.rotation.y = yawRef.current;
+      const turn = Math.atan2(Math.sin(yawRef.current-bodyYawRef.current), Math.cos(yawRef.current-bodyYawRef.current));
+      bodyYawRef.current += turn*(1-Math.exp(-dt*14));
+      cultivatorRef.current.rotation.y = bodyYawRef.current;
 
-      if (leftLegRef.current && rightLegRef.current) {
-        if (isMoving && isGroundedRef.current) {
-          walkPhaseRef.current += dt * (sprinting ? 14 : 9);
-          const swing = Math.sin(walkPhaseRef.current) * 0.55;
-          leftLegRef.current.rotation.x = swing;
-          rightLegRef.current.rotation.x = -swing;
-        } else {
-          leftLegRef.current.rotation.x *= 0.85;
-          rightLegRef.current.rotation.x *= 0.85;
-        }
-      }
+    }
 
-      if (qiHaloRef.current) {
-        qiHaloRef.current.rotation.z = elapsed * 0.9;
-      }
-      if (swordRef.current) {
-        swordRef.current.position.y = 1.25 + Math.sin(elapsed * 2.4) * 0.03;
-      }
+    if (disabledRef.current) {
+      return;
     }
 
     // Position & orient camera
     eyePos.current.set(playerPos.x, playerPos.y + 1.62, playerPos.z);
 
-    const camDist = 4.6;
+    // Shorten the third-person camera arm near scenery and ease its return.
+    let safeDistance = 4.6;
+    for (let d=.35; d<=4.6; d+=.2) {
+      const x=playerPos.x+Math.sin(yawRef.current)*d;
+      const z=playerPos.z+Math.cos(yawRef.current)*d;
+      const y=playerPos.y+Math.sin(-pitchRef.current)*d+1.85;
+      if (isPositionBlocked?.(x,z,y-.2)) { safeDistance=Math.max(.35,d-.2); break; }
+    }
+    cameraDistanceRef.current = safeDistance < cameraDistanceRef.current ? safeDistance :
+      THREE.MathUtils.lerp(cameraDistanceRef.current,safeDistance,1-Math.exp(-dt*7));
+    const camDist = cameraDistanceRef.current;
     const horizDist = Math.cos(pitchRef.current) * camDist;
     const vertOffset = Math.sin(-pitchRef.current) * camDist + 1.85;
 
@@ -256,88 +347,15 @@ export function PlayerController({
 
   return (
     <group ref={cultivatorRef}>
-      {/* Left & Right Legs */}
-      <group ref={leftLegRef} position={[-0.14, 0.72, 0]}>
-        <mesh position={[0, -0.34, 0]} castShadow>
-          <capsuleGeometry args={[0.1, 0.5, 4, 8]} />
-          <meshStandardMaterial color={0x16697a} roughness={0.65} metalness={0.1} />
-        </mesh>
-      </group>
-      <group ref={rightLegRef} position={[0.14, 0.72, 0]}>
-        <mesh position={[0, -0.34, 0]} castShadow>
-          <capsuleGeometry args={[0.1, 0.5, 4, 8]} />
-          <meshStandardMaterial color={0x16697a} roughness={0.65} metalness={0.1} />
-        </mesh>
+      <group ref={gestureRef}>
+        <Suspense fallback={null}>
+          <WuxiaPlayerModel isMovingRef={isMovingRef} isSprintingRef={isSprintingRef} />
+        </Suspense>
       </group>
 
-      {/* Torso / Wuxia Tunic */}
-      <mesh position={[0, 1.08, 0]} castShadow>
-        <cylinderGeometry args={[0.24, 0.32, 0.78, 10]} />
-        <meshStandardMaterial color={0x16697a} roughness={0.65} metalness={0.1} />
-      </mesh>
-
-      {/* Golden Sash */}
-      <mesh position={[0, 0.86, 0]}>
-        <cylinderGeometry args={[0.26, 0.27, 0.12, 10]} />
-        <meshStandardMaterial color={0xd4af37} roughness={0.3} metalness={0.75} />
-      </mesh>
-
-      {/* Sleeves / Arms */}
-      <mesh position={[-0.32, 1.12, 0]} rotation={[0, 0, 0.16]} castShadow>
-        <capsuleGeometry args={[0.09, 0.42, 4, 8]} />
-        <meshStandardMaterial color={0x16697a} roughness={0.65} metalness={0.1} />
-      </mesh>
-      <mesh position={[0.32, 1.12, 0]} rotation={[0, 0, -0.16]} castShadow>
-        <capsuleGeometry args={[0.09, 0.42, 4, 8]} />
-        <meshStandardMaterial color={0x16697a} roughness={0.65} metalness={0.1} />
-      </mesh>
-
-      {/* Head */}
-      <mesh position={[0, 1.66, 0]} castShadow>
-        <sphereGeometry args={[0.2, 12, 12]} />
-        <meshStandardMaterial color={0xf1c27d} roughness={0.7} />
-      </mesh>
-
-      {/* Hair & Topknot */}
-      <mesh position={[0, 1.68, 0]}>
-        <sphereGeometry args={[0.21, 12, 10, 0, Math.PI * 2, 0, Math.PI * 0.58]} />
-        <meshStandardMaterial color={0x141821} roughness={0.8} />
-      </mesh>
-      <mesh position={[0, 1.9, -0.02]}>
-        <cylinderGeometry args={[0.06, 0.08, 0.14, 8]} />
-        <meshStandardMaterial color={0x141821} roughness={0.8} />
-      </mesh>
-      <mesh position={[0, 1.85, -0.02]} rotation={[Math.PI / 2, 0, 0]}>
-        <torusGeometry args={[0.08, 0.018, 6, 12]} />
-        <meshStandardMaterial color={0xd4af37} roughness={0.3} metalness={0.75} />
-      </mesh>
-
-      {/* Spirit Sword on Back */}
-      <group ref={swordRef} position={[0.08, 1.25, 0.24]} rotation={[0, 0, -0.45]}>
-        <mesh position={[0, 0.2, 0]}>
-          <boxGeometry args={[0.045, 1.05, 0.016]} />
-          <meshStandardMaterial
-            color={0xb8f3ff}
-            emissive={0x168aad}
-            emissiveIntensity={0.6}
-            metalness={0.85}
-            roughness={0.15}
-          />
-        </mesh>
-        <mesh position={[0, -0.32, 0]}>
-          <boxGeometry args={[0.18, 0.035, 0.05]} />
-          <meshStandardMaterial color={0xd4af37} roughness={0.3} metalness={0.75} />
-        </mesh>
-        <mesh position={[0, -0.44, 0]}>
-          <cylinderGeometry args={[0.022, 0.022, 0.22, 8]} />
-          <meshStandardMaterial color={0x141821} roughness={0.8} />
-        </mesh>
-      </group>
-
-      {/* Floating Qi Halo */}
-      <mesh ref={qiHaloRef} position={[0, 1.25, 0.26]}>
-        <torusGeometry args={[0.42, 0.018, 8, 32]} />
-        <meshBasicMaterial color={0x38f8ff} transparent opacity={0.8} />
+      <mesh position={[0, 0.025, 0]} rotation={[-Math.PI/2, 0, 0]}>
+        <ringGeometry args={[0.34, 0.36, 32]} />
+        <meshBasicMaterial color={0x8ac6ac} transparent opacity={0.48} depthWrite={false} />
       </mesh>
     </group>
   );
