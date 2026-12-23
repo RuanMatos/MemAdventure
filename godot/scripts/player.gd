@@ -3,9 +3,13 @@ extends CharacterBody3D
 signal harvest_requested
 signal qi_requested(origin: Vector3, direction: Vector3)
 
+const MALE_MODEL := preload("res://assets/tripo/rigged/wuxia_swordsman_rigged.glb")
+const FEMALE_MODEL := preload("res://assets/tripo/rigged/wuxia_swordswoman_rigged.glb")
+
 var yaw := 0.0
 var pitch := -0.08
 var first_person := false
+var character_variant := "male"
 var camera_rig := Node3D.new()
 var arm := SpringArm3D.new()
 var camera := Camera3D.new()
@@ -35,12 +39,7 @@ func _ready() -> void:
 	collider.shape = capsule
 	collider.position.y = 0.85
 	add_child(collider)
-	model = preload("res://assets/wuxia_player.glb").instantiate()
-	add_child(model)
-	model.rotation.y = PI
-	animation = _find_animation(model)
-	if animation and animation.has_animation("Idle"):
-		animation.play("Idle")
+	set_character_model(character_variant)
 	camera_rig.position.y = 1.55
 	add_child(camera_rig)
 	camera_rig.add_child(arm)
@@ -54,6 +53,24 @@ func _ready() -> void:
 	camera.current = true
 	camera.fov = 70
 	camera_rig.rotation.x = pitch
+
+func set_character_model(variant: String) -> void:
+	character_variant = "female" if variant == "female" else "male"
+	if not is_inside_tree():
+		return
+	var previous_rotation := PI
+	if is_instance_valid(model):
+		previous_rotation = model.rotation.y
+		remove_child(model)
+		model.queue_free()
+	var packed := FEMALE_MODEL if character_variant == "female" else MALE_MODEL
+	model = packed.instantiate()
+	add_child(model)
+	model.rotation.y = previous_rotation
+	model.visible = not first_person
+	animation = _find_animation(model)
+	if animation and animation.has_animation("Idle"):
+		animation.play("Idle")
 
 func _find_animation(node: Node) -> AnimationPlayer:
 	if node is AnimationPlayer:
@@ -112,11 +129,12 @@ func _physics_process(delta: float) -> void:
 		var target := atan2(-direction.x, -direction.z)
 		model.rotation.y = lerp_angle(model.rotation.y, target + PI, 1.0 - exp(-12.0 * delta))
 	if animation:
-		var moving := Vector2(velocity.x, velocity.z).length() > 0.25
-		var clip := "Walk" if moving else "Idle"
+		var horiz_speed := Vector2(velocity.x, velocity.z).length()
+		var sprinting := Input.is_physical_key_pressed(KEY_SHIFT) and horiz_speed > 0.25
+		var clip := "Run" if (sprinting and animation.has_animation("Run")) else "Walk" if horiz_speed > 0.25 else "Idle"
 		if animation.has_animation(clip) and animation.current_animation != clip:
 			animation.play(clip, 0.2)
-		animation.speed_scale = 1.5 if moving and speed > 4.0 else 1.0
+		animation.speed_scale = 1.0
 
 func _try_step(motion: Vector3) -> void:
 	if motion.is_zero_approx() or not test_move(global_transform,motion):

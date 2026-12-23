@@ -104,6 +104,7 @@ O projeto Godot 4.8 está em `godot/project.godot`. A versão web em `src/` perm
 - Execute `.\scripts\run-godot.ps1 -Test` após mudanças nativas. Use `.\scripts\run-godot.ps1` para jogar e `-Editor` para abrir o editor.
 - Não versione caches e dados locais em `godot/.godot/`, `godot/.runtime/` ou `godot/.runtime-test/`. Os saves nativos têm formato próprio.
 - Preserve os contratos públicos da versão web. Registre mudanças de integração e diferenças de comportamento em `docs/GODOT_MIGRATION.md`.
+- Para retomar o projeto no Antigravity, consulte `docs/HANDOFF_ANTIGRAVITY.md`.
 
 ## 5. Histórico de Registro de Bugs Encontrados e Corrigidos
 
@@ -319,3 +320,13 @@ O projeto Godot 4.8 está em `godot/project.godot`. A versão web em `src/` perm
   3. Acrescentados testes de recrutamento e colheita em `godot/tests/colony.gd`.
 - **Arquivos:** `godot/scripts/colony/ColonyController.gd`, `godot/scripts/island.gd`, `godot/tests/colony.gd`, `AGENTS.md`.
 - **Prevenção:** Validar posição de novos discípulos e transferência de produção nos testes da seita.
+
+### [2026-12-21] Testes com coordenadas antigas do Jardim Wuxia
+- **Sintoma:** O teste de piso do pavilhão e o teste de rota da seita falharam após ampliar e deslocar o jardim.
+- **Causa Raiz:** Os testes ainda usavam as coordenadas da escala anterior. A rota de teste passou a começar dentro do lote reservado.
+- **Como foi corrigido (Passo a Passo Técnico / Código ou Comando):**
+  1. Em `godot/tests/smoke.gd`, o raio do piso passou para X=5,4 e Z=38,3. Foi acrescentado um raio para a fundação do bairro.
+  2. Em `godot/tests/colony.gd`, o obstáculo e a rota de teste foram movidos para X=-23 e Z=0.
+  3. Executado `.\scripts\run-godot.ps1 -Test` para validar os quatro conjuntos de testes.
+- **Arquivos:** `godot/tests/smoke.gd`, `godot/tests/colony.gd`, `AGENTS.md`.
+- **Prevenção:** Atualizar as coordenadas de testes espaciais ao mover ou redimensionar os lotes.

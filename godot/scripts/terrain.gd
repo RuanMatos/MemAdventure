@@ -1,5 +1,8 @@
 extends RefCounted
 
+const GardenSite = preload("res://scripts/garden_site.gd")
+const VillageSite = preload("res://scripts/village_site.gd")
+
 var data: Dictionary
 var heights: Array
 var segments: int
@@ -10,6 +13,18 @@ func _init() -> void:
 	heights = data["heights"]
 	segments = int(data["segments"])
 	size = float(data["size"])
+	# Grade the native garden plot before creating either mesh or collision.
+	for iz in range(segments + 1):
+		for ix in range(segments + 1):
+			var x := (float(ix) / segments - 0.5) * size
+			var z := (float(iz) / segments - 0.5) * size
+			if GardenSite.contains(x,z,GardenSite.BLEND) or VillageSite.contains(x,z,VillageSite.BLEND):
+				var index := iz * (segments + 1) + ix
+				var height := GardenSite.grade(x,z,float(heights[index]))
+				heights[index] = VillageSite.grade(x,z,height)
+	data["obstacles"] = data["obstacles"].filter(func(o):
+		return not GardenSite.contains(float(o.x),float(o.z),GardenSite.BLEND + float(o.radius)) \
+			and not VillageSite.contains(float(o.x),float(o.z),VillageSite.BLEND + float(o.radius)))
 
 func height_at(x: float, z: float) -> float:
 	var gx := clampf((x / size + 0.5) * segments, 0.0, segments - 0.0001)

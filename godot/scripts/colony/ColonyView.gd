@@ -23,6 +23,13 @@ var gold := _material("c4a565")
 var plaster := _material("c7b99a")
 var jade := _material("65c8b7", true)
 
+const DISCIPLE_MALE_SCENE: PackedScene = preload("res://assets/tripo/rigged/wuxia_swordsman_rigged.glb")
+const DISCIPLE_FEMALE_SCENE: PackedScene = preload("res://assets/tripo/rigged/wuxia_swordswoman_rigged.glb")
+
+func _pick_disciple_scene(id: String) -> PackedScene:
+	var h := absi(id.hash())
+	return DISCIPLE_FEMALE_SCENE if (h % 2 == 1) else DISCIPLE_MALE_SCENE
+
 func _material(hex: String, glow := false) -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
 	m.albedo_color = Color(hex)
@@ -238,7 +245,7 @@ func sync(state: Dictionary) -> void:
 	for d in state.get("disciples", []):
 		var id := str(d.id)
 		if not people.has(id):
-			var model: Node3D = preload("res://assets/wuxia_player.glb").instantiate()
+			var model: Node3D = _pick_disciple_scene(id).instantiate()
 			actors.add_child(model)
 			people[id] = model
 			animations[id] = model.find_child("AnimationPlayer",true,false) as AnimationPlayer
@@ -246,12 +253,16 @@ func sync(state: Dictionary) -> void:
 		var model: Node3D = people[id]
 		var pos := Vector3(d.x, float(d.get("elevation",height_at.call(d.x,d.z))), d.z)
 		var old: Vector3 = last_positions.get(id,pos)
-		moving[id] = old.distance_to(pos) > 0.015
+		var dist := old.distance_to(pos)
+		moving[id] = dist > 0.015
 		targets[id] = pos
 		last_positions[id] = pos
 		var anim: AnimationPlayer = animations.get(id)
 		if anim:
-			var clip := "Walk" if moving[id] else "Idle"
+			var clip := "Idle"
+			if dist > 0.015:
+				var job := str(d.get("job", ""))
+				clip = "Run" if (dist > 0.35 or job == "patrol") else "Walk"
 			if anim.has_animation(clip) and anim.current_animation != clip: anim.play(clip,0.2)
 	for id in people.keys():
 		if not state.get("disciples", []).any(func(d): return str(d.id) == id):

@@ -3,8 +3,12 @@ extends RefCounted
 var state: Dictionary = {
 	"level": 1, "xp": 0.0, "max_xp": 100, "realm": "Qi Condensation",
 	"hp": 120, "max_hp": 120, "qi": 100.0, "max_qi": 100,
+	"character_variant": "male",
 	"stats": {"str": 12, "agi": 14, "qi": 16, "per": 11}
 }
+
+func set_character_variant(variant: String) -> void:
+	state["character_variant"] = "female" if variant == "female" else "male"
 
 func spend_qi(amount: float) -> bool:
 	if amount < 0 or state.qi < amount:
@@ -50,6 +54,8 @@ func restore(value: Variant) -> bool:
 		if not value.stats.get(key) is float and not value.stats.get(key) is int:
 			return false
 	state = value.duplicate(true)
+	var variant := str(state.get("character_variant", "male"))
+	state["character_variant"] = "female" if variant == "female" else "male"
 	state.qi = clampf(state.qi, 0, state.max_qi)
 	state.hp = clampf(state.hp, 0, state.max_hp)
 	return true

@@ -38,8 +38,8 @@ func run_test() -> void:
 	checks.append(upstairs.any(func(p): return p.size() == 3 and p[2] > 6.5))
 	c.state.constructionPieces = original_pieces
 	c.nav_signature = ""
-	c.set_obstacles([{"id":2000,"x":23.0,"z":20.0,"radius":1.4}])
-	var route: Array = c._route({"x":20.0,"z":20.0},Vector2(26,20))
+	c.set_obstacles([{"id":2000,"x":-23.0,"z":0.0,"radius":1.4}])
+	var route: Array = c._route({"x":-20.0,"z":0.0},Vector2(-26,0))
 	checks.append(route.size() > 6)
 	checks.append(not c.queue_piece("wall",5,4,5))
 	checks.append(c.open_dantian(c.state.disciples[1].id))

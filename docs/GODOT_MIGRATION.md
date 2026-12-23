@@ -1,5 +1,9 @@
 # Migração GameWeb para Godot
 
+O Jardim Wuxia integrado está descrito em `docs/WUXIA_GARDEN.md`.
+
+O bairro com oito edifícios está descrito em `docs/WUXIA_VILLAGE.md`.
+
 O fluxo clean-room do Game Cloner foi preservado em `docs/GAME_CLONER_WORKFLOW.md` para consulta no Antigravity.
 
 ## Estado e referência

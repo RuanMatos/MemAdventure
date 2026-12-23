@@ -27,6 +27,18 @@ func run_tests() -> void:
 	check(not hit.is_empty(), "Terrain collision missing")
 	if not hit.is_empty():
 		check(abs(hit.position.y - scene.terrain.height_at(0, 2)) < 0.1, "Terrain collision height mismatch")
+	var garden_ray := PhysicsRayQueryParameters3D.create(Vector3(5.4,7.2,38.3),Vector3(5.4,5.55,38.3))
+	garden_ray.exclude = [player.get_rid()]
+	var garden_hit := space.intersect_ray(garden_ray)
+	check(not garden_hit.is_empty(), "Garden pavilion floor collision missing")
+	if not garden_hit.is_empty():
+		check(garden_hit.position.y > 5.9, "Garden ray hit terrain instead of pavilion")
+	check(abs(scene.terrain.height_at(0,27) - 5.5) < 0.01, "Garden plot not level")
+	check(not scene.colony.can_place_piece("foundation",0,0,14), "Garden plot allows overlapping construction")
+	check(abs(scene.terrain.height_at(30,-15) - 12.09) < 0.01, "Village plot not level")
+	var village_ray := PhysicsRayQueryParameters3D.create(Vector3(30,13.4,-15),Vector3(30,12.09,-15))
+	village_ray.exclude = [player.get_rid()]
+	check(not space.intersect_ray(village_ray).is_empty(), "Village foundation collision missing")
 	var tree: Dictionary = scene.trees[0]
 	var tree_pos: Vector3 = tree["pos"]
 	var tree_ray := PhysicsRayQueryParameters3D.create(tree_pos + Vector3(2, 1, 0), tree_pos + Vector3(-2, 1, 0))

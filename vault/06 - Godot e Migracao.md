@@ -13,5 +13,8 @@ O projeto nativo fica em `godot/`. A versão web permanece em `src/`.
 - [Seita](../docs/GODOT_COLONY.md)
 - [Fauna](../docs/GODOT_WILDLIFE.md)
 - [Interface e efeitos](../docs/GODOT_PRESENTATION.md)
+- [Jardim Wuxia](../docs/WUXIA_GARDEN.md)
+- [Bairro Wuxia](../docs/WUXIA_VILLAGE.md)
+- [Continuidade no Antigravity](../docs/HANDOFF_ANTIGRAVITY.md)
 
 Para continuar, consulte `AGENTS.md` na raiz e execute `.\scripts\run-godot.ps1 -Test`.

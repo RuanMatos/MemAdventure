@@ -1,5 +1,8 @@
 extends Node3D
 
+const GardenSite = preload("res://scripts/garden_site.gd")
+const VillageSite = preload("res://scripts/village_site.gd")
+
 signal inspected(dna: Dictionary)
 signal defeated(dna: Dictionary)
 signal life_event(kind: String, dna: Dictionary, position: Vector3)
@@ -57,6 +60,7 @@ func _spot(habitat: String, center: Vector3, local: bool) -> Vector3:
 		var radius := rng.randf_range(5,17) if local else rng.randf_range(10,51)
 		var x := center.x + cos(angle)*radius
 		var z := center.z + sin(angle)*radius
+		if GardenSite.contains(x,z,2.0) or VillageSite.contains(x,z,2.0): continue
 		var y: float = height_at.call(x,z)
 		var dist := Vector2(x,z).length()
 		if dist > 65 or dist < 8 or y < 0.8 or y > 22:
@@ -178,7 +182,7 @@ func _process(delta: float) -> void:
 			var speed := 0.7 if animal.dna.form == "turtle" else (1.5 if animal.dna.form == "bird" else (2.6 if animal.dna.behavior == "aggressive" else 1.7))
 			var next := pos + direction.normalized()*minf(distance,speed*dt*(1.5 if fleeing else 1.0))
 			next.y = height_at.call(next.x,next.z)
-			if next.y > 0.8 and Vector2(next.x,next.z).length() > 8 and Vector2(next.x,next.z).length() < 67:
+			if next.y > 0.8 and not GardenSite.contains(next.x,next.z,1.0) and not VillageSite.contains(next.x,next.z,1.0) and Vector2(next.x,next.z).length() > 8 and Vector2(next.x,next.z).length() < 67:
 				animal.pos = next
 				animal.root.position = next
 				animal.root.rotation.y = lerp_angle(animal.root.rotation.y,atan2(direction.x,direction.z),0.8)

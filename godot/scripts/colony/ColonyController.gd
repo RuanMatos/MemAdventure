@@ -1,5 +1,8 @@
 extends Node
 
+const GardenSite = preload("res://scripts/garden_site.gd")
+const VillageSite = preload("res://scripts/village_site.gd")
+
 const CROPS = {"wheat":{"days":4,"cost":2,"yield":8,"seasons":[0,1,2]}, "cotton":{"days":5,"cost":3,"yield":6,"seasons":[1,2]}, "herbs":{"days":6,"cost":4,"yield":5,"seasons":[0,1,2,3]}}
 const COSTS = {"foundation":[0,4],"floor":[3,0],"wall":[3,1],"column":[3,1],"door":[4,0],"stairs":[4,2],"roof":[3,2]}
 const BUILDINGS = {"altar":[15,25,20,"Cultivation Altar"],"dormitory":[30,15,10,"Jade Dormitory"],"alchemy":[10,30,25,"Alchemy Furnace"],"watchtower":[25,25,15,"Spirit Watchtower"]}
@@ -87,6 +90,7 @@ func open_dantian(id: String) -> bool:
 
 func place_building(kind: String, x: float, z: float) -> bool:
 	if not BUILDINGS.has(kind) or not height_at.is_valid(): return false
+	if GardenSite.contains(x,z,3.0) or VillageSite.contains(x,z,3.0): return false
 	var y: float = height_at.call(x,z)
 	var cost: Array = BUILDINGS[kind]
 	if y < 0.4 or state.resources.wood < cost[0] or state.resources.stone < cost[1] or state.resources.spiritStones < cost[2]: return false
@@ -321,6 +325,7 @@ func remove_last() -> bool:
 	return true
 
 func plant(crop: String, x: int, z: int) -> bool:
+	if GardenSite.contains(x,z,1.0) or VillageSite.contains(x,z,1.0): return false
 	var p: Dictionary = state.production
 	if not CROPS.has(crop) or not crop in p.unlocked: return false
 	if p.seeds < CROPS[crop].cost: return false
@@ -383,6 +388,9 @@ func _ensure_nav() -> void:
 		for z in range(-65,66):
 			var cell := Vector2i(x,z)
 			if nav.is_point_solid(cell): continue
+			if GardenSite.contains(x,z,0.5) or VillageSite.contains(x,z,0.5):
+				nav.set_point_solid(cell)
+				continue
 			var y: float = height_at.call(x,z) if height_at.is_valid() else 4.2
 			if y < 0.4:
 				nav.set_point_solid(cell)
@@ -499,6 +507,7 @@ func _route(d: Dictionary, target: Vector2) -> Array:
 
 func can_place_piece(kind: String, x: int, y: int, z: int) -> bool:
 	if not COSTS.has(kind) or y < 0 or y > 9: return false
+	if GardenSite.contains(x*2.0,z*2.0,1.5) or VillageSite.contains(x*2.0,z*2.0,1.5): return false
 	for q in state.constructionPieces:
 		if q.x == x and q.y == y and q.z == z: return false
 	for order in state.buildOrders:
@@ -507,6 +516,7 @@ func can_place_piece(kind: String, x: int, y: int, z: int) -> bool:
 	return supported({"kind":kind,"x":x,"y":y,"z":z})
 
 func command_move(id: String, x: float, z: float, y: float = INF) -> bool:
+	if GardenSite.contains(x,z,0.5) or VillageSite.contains(x,z,0.5): return false
 	for d in state.disciples:
 		if d.id == id:
 			d.targetX = x

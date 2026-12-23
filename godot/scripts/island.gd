@@ -12,6 +12,10 @@ const QiFx = preload("res://scripts/presentation/QiFx.gd")
 const Progress = preload("res://scripts/player_progress.gd")
 const Tactical = preload("res://scripts/tactical_camera.gd")
 const Atmosphere = preload("res://scripts/atmosphere.gd")
+const WuxiaGarden = preload("res://scripts/wuxia_garden.gd")
+const GardenSite = preload("res://scripts/garden_site.gd")
+const VillageSite = preload("res://scripts/village_site.gd")
+const WuxiaVillage = preload("res://scripts/wuxia_village.gd")
 
 var terrain := Terrain.new()
 var player
@@ -52,10 +56,15 @@ func _ready() -> void:
 	rng.seed = 8848
 	_setup_environment()
 	_setup_terrain()
+	add_child(WuxiaGarden.new())
+	var village := WuxiaVillage.new()
+	village.height_at = terrain.height_at
+	add_child(village)
 	_setup_water()
 	_setup_obstacles()
 	_setup_grass()
 	player = Player.new()
+	player.character_variant = str(progress.state.get("character_variant", "male"))
 	player.position = Vector3(0, terrain.height_at(0, 8) + 0.12, 8)
 	add_child(player)
 	player.harvest_requested.connect(_harvest)
@@ -143,9 +152,10 @@ func _sync_systems() -> void:
 			hud.log_event(latest)
 	hud.update_progress(progress.state)
 	hud.set_panel_data("SYSTEM", ["Reino · " + str(progress.state.realm),
+		"Personagem · " + ("Feminino" if str(progress.state.get("character_variant", "male")) == "female" else "Masculino"),
 		"STR %d · AGI %d · QI %d · PER %d" % [progress.state.stats.str,progress.state.stats.agi,progress.state.stats.qi,progress.state.stats.per],
-		"B · alternar câmera", "V · câmera pessoal", "Clique · selecionar ou posicionar"],
-		{"Salvar jogo":"save","Carregar jogo":"load"})
+		"B · alternar câmera", "V · câmera pessoal", "J · Jardim Wuxia", "L · Bairro Wuxia", "Clique · selecionar ou posicionar"],
+		{"Espadachim (Masculino)":"character:male","Espadachim (Feminino)":"character:female","Salvar jogo":"save","Carregar jogo":"load"})
 	var key := JSON.stringify(colony.state.harvestedTrees)
 	if key != tree_visibility:
 		tree_visibility = key
@@ -397,7 +407,7 @@ func _setup_grass() -> void:
 		var x := rng.randf_range(-65, 65)
 		var z := rng.randf_range(-65, 65)
 		var y := terrain.height_at(x, z)
-		if y < 0.45 or y > 13:
+		if y < 0.45 or y > 13 or GardenSite.contains(x,z,1.0) or VillageSite.contains(x,z,1.0):
 			continue
 		var scale_value := rng.randf_range(0.55, 1.4)
 		multi.set_instance_transform(count, _transform(Vector3(x, y - 0.025, z), Vector3.ONE * scale_value, rng.randf() * TAU))
@@ -448,7 +458,13 @@ func _life_event(kind: String, _dna: Dictionary, position_value: Vector3) -> voi
 	atmosphere.update_weather(colony.conditions())
 
 func _unhandled_input(event: InputEvent) -> void:
-	if event is InputEventKey and event.pressed and not event.echo and event.physical_keycode == KEY_B and not modal:
+	if event is InputEventKey and event.pressed and not event.echo and event.physical_keycode == KEY_L and tactical and not modal:
+		tactical_camera.focus(Vector3(36,8,3))
+		hud.log_event("Camera focada no Bairro Wuxia.")
+	elif event is InputEventKey and event.pressed and not event.echo and event.physical_keycode == KEY_J and tactical and not modal:
+		tactical_camera.focus(Vector3(GardenSite.CENTER.x, GardenSite.LEVEL, GardenSite.CENTER.y))
+		hud.log_event("Câmera focada no Jardim Wuxia.")
+	elif event is InputEventKey and event.pressed and not event.echo and event.physical_keycode == KEY_B and not modal:
 		_set_mode(not tactical)
 	elif event is InputEventKey and event.pressed and not event.echo and event.physical_keycode == KEY_ESCAPE and not modal:
 		placement = ""
@@ -581,6 +597,11 @@ func _command(command: String) -> void:
 				preview.visible = false
 			else:
 				colony.remove_last()
+		"character":
+			if parts.size() > 1:
+				progress.set_character_variant(parts[1])
+				player.set_character_model(parts[1])
+				hud.log_event("Personagem · " + ("Espadachim (Feminino)" if parts[1] == "female" else "Espadachim (Masculino)"))
 		"save": _save_game()
 		"load": _load_game()
 	_sync_systems()
@@ -617,6 +638,7 @@ func _load_game() -> void:
 		hud.log_event("Save inválido.")
 		return
 	progress = validation
+	player.set_character_model(str(progress.state.get("character_variant", "male")))
 	colony.state = candidate
 	colony.nav_signature = ""
 	colony.speed = clampf(float(data.get("speed",1)),0,4)
